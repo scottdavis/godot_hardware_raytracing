@@ -6,23 +6,19 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101115;color:#f9f4ec;font:16px/1.5 system-ui,sans-serif}
-main{width:min(1200px,94vw);margin:24px auto 64px}
+main{width:min(1100px,94vw);margin:24px auto 64px}
 a{color:#ffc69e;text-decoration:none}a:hover{text-decoration:underline}
-nav,header,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
 nav{font-size:14px;border-bottom:1px solid #36363c;padding-bottom:16px}
 nav strong{letter-spacing:.12em;font-size:12px;color:#ffae76;margin-right:auto}
 h1,h2{font-weight:600;line-height:1.18;letter-spacing:-.045em;margin:0}
-h1{font-size:clamp(29px,4vw,50px)}header{margin:24px 0 18px}
-h2{font-size:32px;margin:42px 0 12px}
-p,footer{color:#bdbec8;font-size:14px}
-button{font:600 14px system-ui;color:#d9dae3;background:#1c1d23;border:1px solid #44444d;border-radius:7px;padding:9px 13px;cursor:pointer}
-button:hover{background:#303038}button[aria-pressed=true]{background:#ffb07a;color:#29180e;border-color:#ffb07a}
-section{display:flex;gap:6px;flex-wrap:wrap}
+h1{font-size:clamp(29px,4vw,50px)}
+p{color:#bdbec8;font-size:14px}
 video,figure{display:block;width:100%;aspect-ratio:16/9;margin:0 0 14px;border-radius:12px;overflow:hidden;background:#171821}
 figure{position:relative;--cut:50%;cursor:ew-resize;touch-action:pan-y;user-select:none}
 .shadows{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0}
 @media(max-width:680px){.shadows{grid-template-columns:1fr}}
-summary{cursor:pointer;color:#ffc69e;margin-bottom:12px}
+summary{cursor:pointer;color:#ffc69e}
 .shadows a{position:relative;border-radius:10px;overflow:hidden}
 .shadows img,#shadow-slider img{filter:grayscale(1)}
 .shadows img{display:block;width:100%;height:auto}
@@ -34,89 +30,167 @@ span+span{left:auto;right:2%}
 figure:focus-visible{outline:3px solid #ffae76}
 i{position:absolute;left:var(--cut);height:100%;width:2px;background:#fff7ed;box-shadow:0 0 6px #0008;pointer-events:none}
 i:before{content:"↔";position:absolute;top:50%;transform:translate(-48%,-50%);background:#fff7ed;color:#171721;font:700 23px/38px system-ui;text-align:center;width:38px;border-radius:50%;box-shadow:0 2px 8px #0007}
-footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;margin:0}
-@media(max-width:550px){nav strong{width:100%}button{padding:7px 10px;font-size:13px}main{margin-top:15px}i:before{width:28px;line-height:28px}}
+@media(max-width:550px){nav strong{width:100%}main{margin-top:15px}i:before{width:28px;line-height:28px}}
+[hidden]{display:none!important}
+nav a{letter-spacing:0}
+nav{padding:0 0 14px}
+header{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:18px 0 24px}
+header a,.switch a{display:block;text-decoration:none;background:#1c1d23;border:1px solid #393a41;color:#d2d2db;border-radius:9px}
+header a{padding:12px 14px;font-weight:600}
+header small{display:block;font-weight:400;color:#b0b1bc;margin-top:2px}
+header a:hover,.switch a:hover{border-color:#ffd5af;text-decoration:none}
+a[aria-current]{background:#34271f;border-color:#ffae76;color:#ffc69e}
+a[aria-current] small{color:#f6d4bc}
+a:focus-visible,summary:focus-visible{outline:3px solid #ffae76;outline-offset:3px}
+.bar,.switch,.foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.switch a{font-size:14px;font-weight:600;padding:7px 14px}
+h2{margin:0;font-size:clamp(23px,3vw,32px)}
+article>p{margin:10px 0 15px;font-size:16px;color:#d5d5de;max-width:88ch}
+.foot{color:#bdbec8;font-size:14px;margin-bottom:18px}
+details{border-top:1px solid #36363c;padding:14px 0}
+figure{margin-bottom:10px}
+@media(max-width:760px){header{grid-template-columns:repeat(2,1fr);gap:6px;margin:14px 0 20px}header a{padding:9px;font-size:14px}header small{display:none}.switch a{font-size:13px;padding:6px 10px}article>p{font-size:14px}.bar{row-gap:12px}}
 </style>
 <main>
-<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="#offscreen">Off-screen ↓</a> &nbsp; <a href="#reflections">Reflections ↓</a> &nbsp; <a href="#bounce-film">GI video ↓</a> &nbsp; <a href="#contacts">AO slider ↓</a> &nbsp; <a href="#film">AO video ↓</a> &nbsp; <a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></nav>
-<h1 style="margin-top:24px">Obsidian Caldera</h1>
-<p><strong>GI means global illumination.</strong> The lava glows in both views. With GI on, its orange light also reaches the underside of the boulder.</p>
-<header><section aria-label="Comparison">
-<button aria-pressed="true">Lava bounce</button><button aria-pressed="false">All effects</button><button aria-pressed="false">SSAO vs RT</button>
-</section></header>
+<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="https://github.com/scottdavis/godot_hardware_raytracing">View plugin on GitHub ↗</a></nav>
+<h1 style="margin-top:20px">Compare ray-traced lighting</h1>
+<header role="navigation" aria-label="Lighting effects">
+<a href="#bounce">Global illumination<small>Lava glow</small></a>
+<a href="#contacts">Ambient occlusion<small>Contact shadows</small></a>
+<a href="#reflections">Reflections<small>Polished floor</small></a>
+<a href="#offscreen">Off-screen reflections<small>Overhead lights</small></a>
+</header>
+<article data-topic="bounce" data-film="bounce-film">
+<div class="bar">
+<h2>Lava glow</h2>
+<div class="switch" role="group" aria-label="Global illumination views">
+<a href="#bounce">Slider</a><a href="#bounce-film">Video · FPS &amp; VRAM</a>
+</div>
+</div>
+<p>The lava glows in both views. Global illumination (GI) bounces orange light onto the underside of the boulder.</p>
+<div class="still">
 <figure id="scene" role="slider" tabindex="0" aria-label="Lighting comparison" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
 <img id="before" src="direct.jpg" alt=""><img id="after" src="bounce.jpg" alt="">
 <span>GI off</span><span>GI on</span><i></i>
 </figure>
-<footer><p id="note"></p><b>Drag or use ← →</b></footer>
-<h2 id="offscreen">Reflections beyond the camera</h2>
-<p>Drag across the floor or use the arrow keys. The blue ball reflects on both sides. Only the right side shows the cyan and amber lights above the camera frame. Watch the ball block part of their reflection as it rolls past.</p>
-<figure id="offscreen-slider" role="slider" tabindex="0" aria-label="Off-screen reflections disabled on the left and enabled on the right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
-<img src="offscreen-off.jpg" alt=""><img src="offscreen-on.jpg" alt="">
-<span>Off-screen hits off</span><span>Off-screen hits on</span><i></i>
-</figure>
-<h3 id="offscreen-film">Off-screen reflections in motion</h3>
-<video controls loop muted playsinline preload="none" poster="offscreen-poster.jpg" src="offscreen.mp4" aria-label="Courtyard with off-screen reflections off and on, FPS and VRAM"></video>
-<a href="offscreen.mp4" download>Download the 1080p comparison</a>
-<details><summary>How we captured the off-screen lights</summary>
-<p>We repositioned the overhead strips for two close-ups, hid the front curbs, darkened the floor, brightened the ball and disabled sky reflections in both views. The camera and motion match. Only off-screen hits change. A hardware ray finds the closest object. If the camera cannot see it, the plugin estimates its color from the material.</p>
-<p>Godot 4.8 rendered at 2560 × 1440 internally on an RTX 4080 SUPER with Vulkan. Each panel uses the center crop of a 1920 × 1080 frame. The overlays show Godot video memory and uncapped frame rates measured every half second on separate runs along the same path. Playback is 30 fps. Run-to-run variation can exceed the cost of this feature.</p>
+<div class="foot">Drag the divider or use ← →</div>
+
+</div>
+<div class="movie">
+<video controls loop muted playsinline preload="none" poster="gi-poster.jpg" src="gi-performance.mp4" aria-label="Global illumination comparison with FPS and VRAM"></video>
+<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan <a href="gi-performance.mp4" download>Download 1080p video ↓</a></div>
+</div>
+<details><summary>Capture settings and performance</summary>
+<p>Sun shadows and ambient occlusion stay on. The video uses eight rays per half-resolution sample and filters the result. The same buffers stay allocated with GI off.</p>
+<p>FPS means frames per second. VRAM is the video memory Godot reports for the project. We sampled both every half second during separate uncapped runs along the same camera path. The comparison videos play at 30 fps.</p>
 </details>
-<h2 id="reflections">Ray-traced reflections</h2>
-<p>Drag across the blue ball or use the arrow keys. Watch the gold band appear in the polished floor. The contact shadow stays visible on both sides.</p>
-<figure id="reflection-slider" role="slider" tabindex="0" aria-label="Left side without reflections, right side with ray-traced reflections" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
-<img src="reflections-off.jpg" alt=""><img src="reflections-on.jpg" alt="">
-<span>Reflections off</span><span>Reflections on</span><i></i>
+<details><summary>Compare all lighting effects</summary>
+<p>See what changes when ambient occlusion, sunlight shadows and diffuse bounce work together.</p>
+<figure role="slider" tabindex="0" aria-label="Compare all lighting effects" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+<img loading="lazy" src="base.jpg" alt=""><img loading="lazy" src="lit.jpg" alt="">
+<span>Forward+</span><span>Forward+ with RT</span><i></i>
 </figure>
-<h3 id="reflection-film">Reflections in motion</h3>
-<video controls loop muted playsinline preload="none" poster="reflections-poster.jpg" src="reflections.mp4" aria-label="Matched courtyard footage with reflections off and on, FPS and VRAM"></video>
-<a href="reflections.mp4" download>Download the 1080p comparison</a>
-<p>On an RTX 4080 SUPER, the two shots averaged 700 FPS with reflections off and 633 FPS with reflections on. Godot reported 238.1 MiB of video memory in both runs. This excludes other applications.</p>
-<details><summary>How we captured the courtyard</summary>
-<p>Both views use the same camera path, lighting and animation. We darkened the floor, brightened the blue ball, hid the front curbs and disabled sky reflections in both views. Only ray-traced reflections change. This recording predates off-screen material colors. In the current source build, press B for the courtyard and O to compare reflections of lights above the camera frame.</p>
-<p>Godot 4.8 rendered at 2560 × 1440 internally with Vulkan. Each half shows the center crop of a 1920 × 1080 frame. We measured FPS and VRAM every half second during separate uncapped runs without recording, then overlaid the readings on the matching 30 fps footage.</p></details>
-<h2 id="film">SSAO vs. ray-traced AO</h2>
-<p>Ambient occlusion (AO) darkens tight spaces where less light reaches the surface. Godot screen-space ambient occlusion (SSAO) is on the left. Ray-traced AO is on the right. The glow can obscure the difference, so <a href="#contacts">compare the rocks without lava glow</a>.</p>
-<video controls loop muted playsinline preload="none" poster="ao-poster.jpg" src="ao-performance.mp4"></video>
-<a href="ao-performance.mp4" download>Download the 1080p AO comparison</a>
-<p>GeForce RTX 4080 SUPER · Godot 4.8 Vulkan · 2560 × 1440 internal · 1.2 m radius. RT uses eight rays per half-resolution site with temporal filtering. GI and sun shadows are off. Each panel shows the same center crop.</p>
-<p>FPS and Godot-reported video memory were sampled every 0.5 seconds in separate uncapped runs without recording. Each measurement is shown at its corresponding point in the 30 fps video. VRAM covers Godot's reported allocations, excluding other applications.</p>
-<h2 id="contacts">Compare shadows without the lava glow</h2>
-<p>Drag the divider across the base of the center rock or use the arrow keys. Both views have sunlight shadows turned off.</p>
+</details>
+<details><summary>Earlier full-resolution video</summary><p>Watch the same flow with diffuse GI off and on. The moving basalt casts contact shadows as it travels downstream.</p>
+<video controls loop muted playsinline preload="none" poster="lit.jpg" src="caldera.mp4"></video>
+<a href="caldera.mp4" download>Download the 1080p film</a>
+<p>Captured on a GeForce RTX 4080 SUPER using the demo's full-resolution tracing mode. The GI film uses a low sun, reduced fill and increased bounce strength for this comparison. Indirect lighting uses a single bounce from visible surfaces.</p>
+</details>
+</article>
+<article data-topic="contacts" data-film="film">
+<div class="bar">
+<h2>Contact shadows</h2>
+<div class="switch" role="group" aria-label="Ambient occlusion views">
+<a href="#contacts">Slider</a><a href="#film">Video · FPS &amp; VRAM</a>
+</div>
+</div>
+<p>Ambient occlusion (AO) darkens creases where light struggles to reach. Look at the base of the center rock. Godot’s screen-space AO (SSAO) is on the left.</p>
+<div class="still">
 <figure id="shadow-slider" role="slider" tabindex="0" aria-label="Godot SSAO on the left and ray-traced ambient occlusion on the right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
 <img src="shadow-ssao.jpg" alt=""><img src="shadow-rt.jpg" alt="">
 <span>Godot SSAO</span><span>Ray-traced AO</span><i></i>
 </figure>
-<p>Ambient occlusion adds a soft dark band where the rock meets the ground. In the last image, blocking the sun casts the longer shadow to the right. Select a still to see it at full size.</p>
+<div class="foot">Drag the divider or use ← →</div>
+
+</div>
+<div class="movie">
+<video controls loop muted playsinline preload="none" poster="ao-poster.jpg" src="ao-performance.mp4" aria-label="Ambient occlusion comparison with FPS and VRAM"></video>
+<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan <a href="ao-performance.mp4" download>Download 1080p video ↓</a></div>
+</div>
+<details><summary>Capture settings and performance</summary>
+<p>The monochrome slider removes the lava glow. The video compares a 1.2 m radius with sunlight shadows and GI off. Ray tracing uses eight rays per half-resolution sample with temporal filtering.</p>
+<p>FPS means frames per second. VRAM is the video memory Godot reports for the project. We sampled both every half second during separate uncapped runs along the same camera path. The comparison videos play at 30 fps.</p>
+</details>
+<details><summary>Compare ambient occlusion in color</summary>
+<p>Both views use a 1.2 m radius with sunlight shadows and GI off. Ray tracing uses 12 rays per pixel and also darkens emission.</p>
+<figure role="slider" tabindex="0" aria-label="Compare ambient occlusion in color" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+<img loading="lazy" src="ssao.jpg" alt=""><img loading="lazy" src="rtao.jpg" alt="">
+<span>Godot SSAO</span><span>Ray-traced AO</span><i></i>
+</figure>
+</details>
+<details><summary>Separate contact shadows from sunlight</summary><p>Ambient occlusion adds a soft dark band where the rock meets the ground. In the last image, blocking the sun casts the longer shadow to the right. Select a still to see it at full size.</p>
 <section class="shadows" aria-label="Shadow comparison at the same instant">
 <a href="shadow-off.jpg"><img src="shadow-off.jpg" alt="The rock sits on a uniformly lit surface." width="960" height="540" loading="lazy"><span>AO off</span></a>
 <a href="shadow-ssao.jpg"><img src="shadow-ssao.jpg" alt="A faint shadow appears at the base." width="960" height="540" loading="lazy"><span>Godot SSAO</span></a>
 <a href="shadow-rt.jpg"><img src="shadow-rt.jpg" alt="Dark creases outline the bottom of the rock." width="960" height="540" loading="lazy"><span>Ray-traced AO</span></a>
 <a href="shadow-sun.jpg"><img src="shadow-sun.jpg" alt="The rock casts a long shadow to the right." width="960" height="540" loading="lazy"><span>Ray-traced AO + sun shadows</span></a>
 </section>
-<details><summary>Watch the same four views in motion</summary>
 <video controls loop muted playsinline preload="none" poster="contacts.jpg" src="contacts.mp4"></video></details>
-<h2 id="bounce-film">Global illumination (GI) off and on</h2>
-<p>Look at the big rock above the lava. On the left the lava glows, but the rock stays dark. On the right the glow lights the rock orange. Only GI changes.</p>
-<video controls loop muted playsinline preload="none" poster="gi-poster.jpg" src="gi-performance.mp4"></video>
-<a href="gi-performance.mp4" download>Download the 1080p GI comparison</a>
-<p>Both runs use the same RTX 4080 SUPER, camera, AO and sunlight shadows. The right side traces eight bounce rays per half-resolution site. The filter averages nearby light samples without blurring the rock texture. The same GPU buffers stay allocated in both modes, so Godot reports identical video memory use. FPS measures frames per second.</p>
-<details><summary>Earlier full-resolution lighting film</summary>
-<p>Watch the same flow with diffuse GI off and on. The moving basalt casts contact shadows as it travels downstream.</p>
-<video controls loop muted playsinline preload="none" poster="lit.jpg" src="caldera.mp4"></video>
-<a href="caldera.mp4" download>Download the 1080p film</a>
-<p>Captured on a GeForce RTX 4080 SUPER using the demo's full-resolution tracing mode. The GI film uses a low sun, reduced fill and increased bounce strength for this comparison. Indirect lighting uses a single bounce from visible surfaces.</p>
+</article>
+<article data-topic="reflections" data-film="reflection-film">
+<div class="bar">
+<h2>Polished floor</h2>
+<div class="switch" role="group" aria-label="Reflections views">
+<a href="#reflections">Slider</a><a href="#reflection-film">Video · FPS &amp; VRAM</a>
+</div>
+</div>
+<p>Follow the gold band on the rolling ball. Its reflection appears on the right, while the contact shadow stays visible on both sides.</p>
+<div class="still">
+<figure id="reflection-slider" role="slider" tabindex="0" aria-label="Left side without reflections, right side with ray-traced reflections" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+<img src="reflections-off.jpg" alt=""><img src="reflections-on.jpg" alt="">
+<span>Reflections off</span><span>Reflections on</span><i></i>
+</figure>
+<div class="foot">Drag the divider or use ← →</div>
+
+</div>
+<div class="movie">
+<video controls loop muted playsinline preload="none" poster="reflections-poster.jpg" src="reflections.mp4" aria-label="Reflections comparison with FPS and VRAM"></video>
+<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan <a href="reflections.mp4" download>Download 1080p video ↓</a></div>
+</div>
+<details><summary>Capture settings and performance</summary>
+<p>The original recording uses only visible scene color. We darkened the floor, brightened the ball, hid the front curbs and disabled sky reflections. The two shots averaged 700 FPS with reflections off and 633 FPS with reflections on. Godot reported 238.1 MiB in both runs.</p>
+<p>FPS means frames per second. VRAM is the video memory Godot reports for the project. We sampled both every half second during separate uncapped runs along the same camera path. The comparison videos play at 30 fps.</p>
 </details>
+
+</article>
+<article data-topic="offscreen" data-film="offscreen-film">
+<div class="bar">
+<h2>Off-screen lights</h2>
+<div class="switch" role="group" aria-label="Off-screen reflections views">
+<a href="#offscreen">Slider</a><a href="#offscreen-film">Video · FPS &amp; VRAM</a>
+</div>
+</div>
+<p>The ball reflects on both sides. Look below it for cyan and amber strips. The lights stay above the camera frame, so only the right side can reflect them.</p>
+<div class="still">
+<figure id="offscreen-slider" role="slider" tabindex="0" aria-label="Off-screen reflections disabled on the left and enabled on the right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+<img src="offscreen-off.jpg" alt=""><img src="offscreen-on.jpg" alt="">
+<span>Off-screen hits off</span><span>Off-screen hits on</span><i></i>
+</figure>
+<div class="foot">Drag the divider or use ← →</div>
+
+</div>
+<div class="movie">
+<video controls loop muted playsinline preload="none" poster="offscreen-poster.jpg" src="offscreen.mp4" aria-label="Off-screen reflections comparison with FPS and VRAM"></video>
+<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan <a href="offscreen.mp4" download>Download 1080p video ↓</a></div>
+</div>
+<details><summary>Capture settings and performance</summary>
+<p>We repositioned the overhead lights for two close-ups, hid the front curbs, darkened the floor, brightened the ball and disabled sky reflections. Only off-screen hits change. Their colors are estimated from materials. Run-to-run variation can exceed the cost of this feature.</p>
+<p>FPS means frames per second. VRAM is the video memory Godot reports for the project. We sampled both every half second during separate uncapped runs along the same camera path. The comparison videos play at 30 fps.</p>
+</details>
+
+</article>
 </main>
 <script>
-const modes = [
-  ['direct','bounce','GI off','GI on','Look at the underside of the large boulder. Only the diffuse bounce changes. Sun shadows and ray-traced AO stay on.'],
-  ['base','lit','Forward+','Forward+ with RT','The same sunset with and without ray-traced ambient occlusion, sun shadows and diffuse bounce.'],
-  ['ssao','rtao','Godot SSAO','Ray-traced AO','Same 1.2 m radius with sun shadows and GI disabled. The RT pass uses 12 rays per pixel and also darkens emission.']
-];
-const scene = document.querySelector('#scene');
-const labels = scene.querySelectorAll('span');
-const buttons = document.querySelectorAll('button');
 function initSlider(scene) {
   const labels = scene.querySelectorAll('span');
   let cut = 50;
@@ -137,23 +211,30 @@ function initSlider(scene) {
     if(Object.hasOwn(values,e.key)){e.preventDefault();setCut(values[e.key])}
   };
   setCut(50);
-  return setCut;
 }
-const setCut = initSlider(scene);
-initSlider(document.querySelector('#shadow-slider'));
-initSlider(document.querySelector('#reflection-slider'));
-initSlider(document.querySelector('#offscreen-slider'));
-function select(index) {
-  const mode = modes[index];
-  buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
-  scene.querySelectorAll('img').forEach((img,i)=>{
-    img.src=mode[i]+'.jpg';
-    labels[i].textContent=mode[i+2];
-  });
-  document.querySelector('#note').textContent=mode[4];
-  setCut(index===0?65:50);
+document.querySelectorAll('figure[role=slider]').forEach(initSlider);
+
+// Each view has a shareable URL, including the original README links.
+const topics = Array.from(document.querySelectorAll('article'));
+function showView() {
+  const key = location.hash.slice(1);
+  const current = topics.find(t => [t.dataset.topic,t.dataset.film].includes(key)) || topics[0];
+  const movie = current.dataset.film === key;
+  document.title = current.querySelector('h2').textContent + (movie ? ' video' : ' slider') + ' · Godot hardware ray tracing';
+  for (const t of topics) {
+    t.hidden = t !== current;
+    for (const panel of t.querySelectorAll('details')) panel.open = false;
+    t.querySelector('.still').hidden = movie;
+    t.querySelector('.movie').hidden = !movie;
+    for (const video of t.querySelectorAll('video')) video.pause();
+  }
+  for (const link of document.querySelectorAll('header a,.switch a')) {
+    const active = (link.closest('header') || !movie) ? current.dataset.topic : current.dataset.film;
+    if (link.hash === '#'+active) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
 }
-buttons.forEach((b,i)=>b.onclick=()=>select(i));
-select(0);
+window.addEventListener('hashchange',showView);
+showView();
 </script>
 </html>
