@@ -97,22 +97,28 @@ Godot registers the extension automatically. There is no editor toggle.
 
 ## Ray-traced reflections
 
-Press **F** to compare reflections on polished obsidian. For a clearer view,
-press **B** for the courtyard, then **F** to reflect the moving ball in the floor. For a
-custom camera, set the following properties on its RayTracedAO node.
+For reflections, use the current source checkout and build it as above.
+The 0.1.1 plugin ZIP predates this feature.
 
-`gdscript
+Press **F** to compare reflections on polished obsidian. For a clearer view,
+press **B** for the courtyard and watch the moving ball in the floor.
+Reflections start enabled in both demos on supported hardware. For a custom
+camera, set these properties on its RayTracedAO node.
+
+```gdscript
 ao.reflection_strength = 0.8
 ao.reflection_distance = 24.0
 ao.reflection_max_roughness = 0.45
-`
+```
 
 Strength defaults to zero. Each eligible pixel traces one full-resolution
 mirror ray against the scene geometry, even with half-resolution AO enabled.
 The closest hit must match visible opaque depth to supply its color. Hidden
-and off-screen hits contribute no light. Roughness fades the reflection
-rather than scattering additional rays. The result adds to the existing
-lighting, so disable screen-space reflections to avoid doubling highlights.
+and off-screen hits contribute no light. Roughness reduces brightness without
+blurring the image. The shader uses a fixed 4% reflectance at normal incidence
+because the compositor lacks metallic data. Metals can look too dim or lack
+their tint. Reflections add to existing environment and probe highlights.
+Disable screen-space reflections to avoid doubling the same highlights.
 
 ## Add ambient occlusion and sunlight to a camera
 
@@ -239,6 +245,7 @@ godot --rendering-driver vulkan --script tests/sun.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/courtyard.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/gi.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/reflections.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/reflections.gd -- --require-rt --half
 godot --rendering-driver vulkan --script tests/caldera.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/ao_benchmark.gd
 ```

@@ -252,7 +252,7 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		_uniform(5, RenderingDevice.UNIFORM_TYPE_IMAGE, color),
 	]
 	var reflection_inputs: Array[RDUniform] = []
-	if _reflections.x > 0:
+	if _reflections.x > 0 and not _reflection_failed:
 		# Reuse the full-size lighting scratch texture once the resolve is done.
 		reflection_inputs = uniforms.duplicate()
 		if half_res:
@@ -270,7 +270,8 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 			Vector4(cam.basis.z.x, cam.basis.z.y, cam.basis.z.z, cam.origin.z), _params]:
 		values.append_array(PackedFloat32Array([v.x, v.y, v.z, v.w]))
 	if not lighting_enabled:
-		_valid = false
+		if not _history.is_empty():
+			_free_history(rd)
 		if not reflection_inputs.is_empty():
 			_reflect(rd, full, reflection_inputs, values)
 		return

@@ -110,13 +110,18 @@ func run() -> void:
 	var inactive: Color = await sample_patch()
 
 	effect.active = true
-	effect.strength = 0.01
+	effect.strength = 0.5
 	effect.reflection_strength = 0.0
 	var ao_only: Color = await sample_patch()
 	effect.reflection_strength = 1.0
 	var combined: Color = await sample_patch()
-	if absf(combined.b - blue.b) > 0.03:
-		fail("Reflection changed when enabling the AO resolve")
+	emitter_mat.emission = Color.RED
+	var combined_red: Color = await sample_patch()
+	emitter_mat.emission = Color.BLUE
+	# AO also shades the emitter, so compare each color against AO alone.
+	if combined.b - ao_only.b < 0.08 or combined_red.r - ao_only.r < 0.08 \
+			or combined_red.b > ao_only.b + 0.03 or combined.r > ao_only.r + 0.03:
+		fail("Reflection color missing or stale with AO enabled")
 		return
 
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL

@@ -36,7 +36,20 @@ func run() -> void:
 	if light.shadow_enabled or effect.get("sun") != light or not effect.get("temporal"):
 		fail("Unexpected courtyard lighting defaults")
 		return
+	DisplayServer.window_set_size(Vector2i(640, 640))
 	await press(KEY_P)
+	var hint := demo.get("_hint_label") as Label
+	var bounds := hint.get_global_rect()
+	if bounds.position.x < 0 or bounds.end.x > root.get_visible_rect().size.x:
+		fail("Control hints exceed the viewport")
+		return
+	if effect.get("reflection_strength") != 1.0:
+		fail("Expected a reflective courtyard floor")
+		return
+	await press(KEY_F)
+	if effect.get("reflection_strength") != 0.0:
+		fail("Could not disable courtyard reflections")
+		return
 	await press(KEY_SPACE)
 	if effect.get("strength") != 0 or effect.get("sun_strength") <= 0:
 		fail("Space must disable only AO")

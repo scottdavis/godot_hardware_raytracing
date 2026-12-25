@@ -42,9 +42,9 @@ void fragment() {
 	float obsidian_rough = clamp(0.07 + (medium - 0.5) * 0.12 + seam * 0.20, 0.04, 0.32);
 	float dusty_rough = clamp(0.64 + (medium - 0.5) * 0.44, 0.44, 0.9);
 	ROUGHNESS = mix(dusty_rough, obsidian_rough, polished);
-	METALLIC = mix(0.10, 0.22, polished);
+	METALLIC = 0.14;
 	SPECULAR = mix(0.45, 0.65, polished);
-	float bump_strength = mix(0.32, 0.16, polished);
+	float bump_strength = mix(0.32, 0.05, polished);
 	if (floater) {
 		stone *= 0.64;
 		ROUGHNESS = clamp(0.46 + (medium - 0.5) * 0.55, 0.26, 0.88);

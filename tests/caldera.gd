@@ -57,7 +57,14 @@ func run() -> void:
 		for i in 4:
 			await RenderingServer.frame_post_draw
 		var reflected := root.get_texture().get_image()
+		var effect: Node = current_scene.get("_ao")
+		if effect.get("reflection_strength") != 1.0:
+			fail("Expected reflections enabled at startup")
+			return
 		await press(KEY_F)
+		if effect.get("reflection_strength") != 0.0:
+			fail("F did not disable reflections")
+			return
 		await RenderingServer.frame_post_draw
 		lit = root.get_texture().get_image()
 		var highlights := 0
@@ -66,7 +73,8 @@ func run() -> void:
 				if reflected.get_pixel(x,y).r - lit.get_pixel(x,y).r > 0.03:
 					highlights += 1
 		print("Reflected highlights ", highlights)
-		if highlights < 20:
+		var sampled := ceili(lit.get_width() / 4.0) * ceili(lit.get_height() / 4.0)
+		if highlights < 20 or highlights > sampled * 0.4:
 			fail("Expected visible reflections on the caldera rocks")
 			return
 		await press(KEY_G)

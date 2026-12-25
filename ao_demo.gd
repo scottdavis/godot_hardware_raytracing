@@ -51,7 +51,6 @@ var _sun_angle: float = DEFAULT_SUN_ANGLE
 var _sun_samples: int = DEFAULT_SUN_SAMPLES
 var _gi_enabled := true
 var _gi_button: Button
-var _reflection_supported: bool = false
 var _reflection_enabled: bool = false
 var _reflection_strength: float = DEFAULT_REFLECTION_STRENGTH
 var _reflection_distance: float = DEFAULT_REFLECTION_DISTANCE
@@ -408,17 +407,7 @@ func _effective_sun_strength() -> float:
 
 
 func _effective_reflection_strength() -> float:
-	return _reflection_strength if (_reflection_supported and _reflection_enabled) else 0.0
-
-
-func _has_ao_property(property_name: StringName) -> bool:
-	if _ao == null:
-		return false
-	var target: String = String(property_name)
-	for prop: Dictionary in _ao.get_property_list():
-		if String(prop.get("name", "")) == target:
-			return true
-	return false
+	return _reflection_strength if (_ao_supported and _reflection_enabled) else 0.0
 
 
 func _setup_ray_traced_ao() -> void:
@@ -428,7 +417,6 @@ func _setup_ray_traced_ao() -> void:
 		_ao_enabled = false
 		_sun_enabled = false
 		_gi_enabled = false
-		_reflection_supported = false
 		_reflection_enabled = false
 		_temporal_enabled = false
 		if _key_light != null:
@@ -449,14 +437,10 @@ func _setup_ray_traced_ao() -> void:
 	_ao.set("sun_samples", _sun_samples)
 	_ao.set("temporal", _temporal_enabled)
 
-	var has_reflections: bool = _has_ao_property(&"reflection_strength")
-	_reflection_enabled = (_caldera != null) and has_reflections
-	if has_reflections:
-		_ao.set("reflection_strength", _reflection_strength if _reflection_enabled else 0.0)
-		if _has_ao_property(&"reflection_distance"):
-			_ao.set("reflection_distance", _reflection_distance)
-		if _has_ao_property(&"reflection_max_roughness"):
-			_ao.set("reflection_max_roughness", _reflection_max_roughness)
+	_reflection_enabled = true
+	_ao.set("reflection_strength", _reflection_strength)
+	_ao.set("reflection_distance", _reflection_distance)
+	_ao.set("reflection_max_roughness", _reflection_max_roughness)
 
 	_camera.add_child(_ao)
 
@@ -464,14 +448,12 @@ func _setup_ray_traced_ao() -> void:
 		_ao_supported = bool(_ao.call("is_supported"))
 	else:
 		_ao_supported = false
-	_reflection_supported = _ao_supported and has_reflections
 
 	if _ao_supported:
 		_ao.set("active", true)
 		_ao.set("strength", _effective_ao_strength())
 		_ao.set("sun_strength", _effective_sun_strength())
-		if has_reflections:
-			_ao.set("reflection_strength", _effective_reflection_strength())
+		_ao.set("reflection_strength", _effective_reflection_strength())
 		if _key_light != null:
 			# Keep raster sun shadows off while hardware RT is supported so toggling S
 			# compares ray-traced sunlight shadows cleanly against unshadowed direct light.
@@ -482,8 +464,7 @@ func _setup_ray_traced_ao() -> void:
 		_gi_enabled = false
 		_reflection_enabled = false
 		_temporal_enabled = false
-		if has_reflections:
-			_ao.set("reflection_strength", 0.0)
+		_ao.set("reflection_strength", 0.0)
 		_ao.set("active", false)
 		if _key_light != null:
 			_key_light.shadow_enabled = true
@@ -643,7 +624,7 @@ func _toggle_gi() -> void:
 
 
 func _toggle_reflections() -> void:
-	if not _reflection_supported or _ao == null:
+	if not _ao_supported or _ao == null:
 		return
 	_reflection_enabled = not _reflection_enabled
 	_ao.set("active", true)
@@ -1056,14 +1037,10 @@ func _sync_hud_state() -> void:
 		_style_pill_button(_gi_button, tint, Color.WHITE)
 
 	if _reflection_button != null:
-		if not _reflection_supported:
+		if not _ao_supported:
 			_reflection_button.text = "N/A"
 			_reflection_button.disabled = true
-			_reflection_button.tooltip_text = (
-				"Ray-traced reflections unavailable on this renderer/GPU."
-				if not _ao_supported
-				else "Ray-traced reflections unavailable in this RayTracedAO build."
-			)
+			_reflection_button.tooltip_text = "Ray-traced reflections unavailable on this renderer/GPU."
 			_style_pill_button(_reflection_button, Color(0.45, 0.22, 0.22, 0.85), Color(0.98, 0.82, 0.80))
 		elif _reflection_enabled:
 			_reflection_button.text = "ON"
@@ -1122,9 +1099,6 @@ func _sync_hud_state() -> void:
 
 	if _hint_label != null:
 		if _ao_supported:
-			if _reflection_supported:
-				_hint_label.text = "G  Bounce light    F  Reflections    B  Switch scene    H  Hide controls\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
-			else:
-				_hint_label.text = "G  Bounce light      B  Switch scene      H  Hide controls\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
+			_hint_label.text = "G  Bounce light    F  Reflections    B  Switch scene    H  Hide controls\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
 		else:
 			_hint_label.text = "Raster shadows     B  Switch scene     H  Hide controls\nP Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
