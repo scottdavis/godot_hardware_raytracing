@@ -1,8 +1,9 @@
 # Godot Hardware Ray Tracing
 
-A Rust GDExtension for Godot 4.8. The first milestone is a synchronous,
-orthographic hardware ray-query depth capture. Run the project to see a torus
-and sphere colored by distance. The display uses the computed depth buffer.
+A Rust GDExtension for Godot 4.8 with persistent hardware ray queries.
+Run the project to see an animated torus and sphere colored by distance.
+Press Space to freeze motion, drag to pan, scroll to zoom and press R to
+reset. Watch the build counters while moving the view with motion paused.
 
 ## Build and run
 
@@ -44,26 +45,40 @@ The origin is the center of a square in world XY. Span is its width in world
 units. Resolution must be a multiple of 8 from 8 through 4096. Rays point
 along world -Z from pixel centers, with a range of 0.001 to 10000. Results
 are row-major from the upper left, with -1 for misses. An empty array means
-no geometry or capture failure.
+a capture failure. An empty scene returns only misses.
 
-`collect_faces(root)` collects visible MeshInstance3D descendants including
-the root, applying world transforms. All triangles are opaque, double-sided
-and static. No skinning, shader displacement, MultiMesh or Terrain3D support.
-Each call builds a fresh local device, BLAS and TLAS, then waits for GPU
-readback. Use small test scenes. This is a diagnostic, unsuitable for a frame
-loop or a whole streamed world. A persistent render-thread implementation
-and geometry cache are needed before adding live lighting effects.
+Keep one RtGeometry alive across captures. Each call walks the supplied
+subtree for visible MeshInstance3D nodes and updates their transforms.
+Shared meshes use one local-space triangle snapshot and one bottom-level
+acceleration structure (BLAS). Resource.changed invalidates the snapshot.
+If a custom mesh changes without emitting that signal, call clear_cache().
+Moving a rigid instance updates the top-level structure (TLAS). Panning
+or zooming alone requires neither structure to be rebuilt.
+
+`cache_stats()` returns cumulative counts in this order — pipeline builds,
+BLAS builds, TLAS builds and output buffer allocations. `clear_cache()`
+releases resources and resets counters. Dropping the session also releases
+its resources. `collect_faces(root)` returns visible world-space triangles.
+
+This diagnostic still waits for GPU readback on the main thread. The demo
+uploads the depth buffer to a texture for visualization. It is intended
+for small scenes. It does not integrate into the Forward+ compositor.
+Triangles are opaque and double-sided. Skinning, shader displacement,
+MultiMesh and Terrain3D are outside the current scope.
 
 ## Verification
 
 ```powershell
+godot --headless --script tests/geometry.gd
 godot --headless --script tests/probe.gd
 godot --rendering-driver vulkan --script tests/probe.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/cache_probe.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/live.gd
 ```
 
-The first command checks scene collection. The second requires hardware
-queries and checks both misses and nearest hits before and after moving a
-box. Godot 4.8 on Windows can print `OpTypeRayQueryKHR is not supported yet.`
+The headless checks exercise scene collection, edits and listener cleanup.
+The Vulkan checks verify distances and resource reuse across captures.
+Godot 4.8 on Windows can print `OpTypeRayQueryKHR is not supported yet.`
 even when both GPU readbacks match. Check the PASS lines and exit status.
 Godot 4.8 requires a nonzero hit shader table range even for inline queries.
 The Rust code supplies the encoded zero-offset range for this version.
