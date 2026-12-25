@@ -20,7 +20,13 @@ button:hover{background:#303038}button[aria-pressed=true]{background:#ffb07a;col
 section{display:flex;gap:6px;flex-wrap:wrap}
 video,figure{display:block;width:100%;aspect-ratio:16/9;margin:0 0 14px;border-radius:12px;overflow:hidden;background:#171821}
 figure{position:relative;--cut:50%;cursor:ew-resize;touch-action:pan-y;user-select:none}
-img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.shadows{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0}
+@media(max-width:680px){.shadows{grid-template-columns:1fr}}
+summary{cursor:pointer;color:#ffc69e;margin-bottom:12px}
+.shadows a{position:relative;border-radius:10px;overflow:hidden}
+.shadows img{display:block;width:100%;height:auto;filter:grayscale(1)}
+.shadows a:hover span,.shadows a:focus-visible span{color:#ffc69e}
+figure img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #after{clip-path:inset(0 0 0 var(--cut))}
 span{position:absolute;top:4%;left:2%;background:#101117de;color:#fff7ed;padding:6px 10px;border-radius:5px;font-size:clamp(11px,1.3vw,15px);font-weight:600;pointer-events:none}
 span+span{left:auto;right:2%}
@@ -31,7 +37,7 @@ footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;
 @media(max-width:550px){nav strong{width:100%}button{padding:7px 10px;font-size:13px}main{margin-top:15px}i:before{width:28px;line-height:28px}}
 </style>
 <main>
-<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="#bounce-film">GI video ↓</a> &nbsp; <a href="#film">AO video ↓</a> &nbsp; <a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></nav>
+<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="#bounce-film">GI video ↓</a> &nbsp; <a href="#contacts">Shadow stills ↓</a> &nbsp; <a href="#film">AO video ↓</a> &nbsp; <a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></nav>
 <h1 style="margin-top:24px">Obsidian Caldera</h1>
 <p><strong>GI means global illumination.</strong> The lava glows in both views. With GI on, its orange light also reaches the underside of the boulder.</p>
 <header><section aria-label="Comparison">
@@ -49,8 +55,15 @@ footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;
 <p>GeForce RTX 4080 SUPER · Godot 4.8 Vulkan · 2560 × 1440 internal · 1.2 m radius. RT uses eight rays per half-resolution site with temporal filtering. GI and sun shadows are off. Each panel shows the same center crop.</p>
 <p>FPS and Godot-reported video memory were sampled every 0.5 seconds in separate uncapped runs without recording. Each measurement is shown at its corresponding point in the 30 fps video. VRAM covers Godot's reported allocations, excluding other applications.</p>
 <h2 id="contacts">Where are the shadows?</h2>
-<p>We replaced the lava and stone with a neutral material. Look for the soft dark band right under the moving rock in the bottom left. The longer shadow on the bottom right comes from blocking the sun.</p>
-<video controls loop muted playsinline preload="none" poster="contacts.jpg" src="contacts.mp4"></video>
+<p>With the lava glow removed, look at the base of the center rock. Ambient occlusion adds a soft dark band where the rock meets the ground. Blocking the sun casts the longer shadow to the right. Select any image to see it at full size.</p>
+<section class="shadows" aria-label="Shadow comparison at the same instant">
+<a href="shadow-off.jpg"><img src="shadow-off.jpg" alt="The rock sits on a uniformly lit surface." width="960" height="540" loading="lazy"><span>AO off</span></a>
+<a href="shadow-ssao.jpg"><img src="shadow-ssao.jpg" alt="A faint shadow appears at the base." width="960" height="540" loading="lazy"><span>Godot SSAO</span></a>
+<a href="shadow-rt.jpg"><img src="shadow-rt.jpg" alt="Dark creases outline the bottom of the rock." width="960" height="540" loading="lazy"><span>Ray-traced AO</span></a>
+<a href="shadow-sun.jpg"><img src="shadow-sun.jpg" alt="The rock casts a long shadow to the right." width="960" height="540" loading="lazy"><span>Ray-traced AO + sun shadows</span></a>
+</section>
+<details><summary>Watch the same four views in motion</summary>
+<video controls loop muted playsinline preload="none" poster="contacts.jpg" src="contacts.mp4"></video></details>
 <h2 id="bounce-film">Global illumination (GI) off and on</h2>
 <p>Look at the big rock above the lava. On the left the lava glows, but the rock stays dark. On the right the glow lights the rock orange. Only GI changes.</p>
 <video controls loop muted playsinline preload="none" poster="gi-poster.jpg" src="gi-performance.mp4"></video>
