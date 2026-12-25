@@ -2,6 +2,15 @@
 
 A Rust GDExtension and Forward+ compositor effect for Godot 4.8.
 
+**Use Vulkan Forward+ with 3D MSAA disabled.** DirectX 12 supports DXR,
+but [Godot 4.8’s D3D12 driver](https://github.com/godotengine/godot/blob/4.8-stable/drivers/d3d12/rendering_device_driver_d3d12.cpp#L6120-L6140)
+does not expose the ray queries this plugin needs. On the same RTX 4080 SUPER,
+the [Vulkan driver](https://github.com/godotengine/godot/blob/4.8-stable/drivers/vulkan/rendering_device_driver_vulkan.cpp#L7501)
+passed the reflection test and D3D12 skipped it. The plugin checks the renderer
+capability at runtime. Installing a native library alone does not enable tracing.
+
+[Installation and GDScript examples](https://scottdavis.github.io/godot_hardware_raytracing/usage.html)
+
 ## [Open the interactive lighting demo ↗](https://scottdavis.github.io/godot_hardware_raytracing/)
 
 **GI means global illumination.** The lava glows on both sides. With GI enabled,

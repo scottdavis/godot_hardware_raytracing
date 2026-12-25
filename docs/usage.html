@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Usage and GDScript · Godot Hardware Ray Tracing</title>
+<style>
+*{box-sizing:border-box}body{background:#101115;color:#d5d5de;font:16px/1.6 system-ui;margin:0}
+main{width:min(920px,92%);margin:22px auto 80px}a{color:#ffc69e;text-decoration:none}a:hover{text-decoration:underline}
+nav,header{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}header{border-bottom:1px solid #393a41;padding-bottom:14px}
+strong{color:#ffae76;letter-spacing:.1em;margin-right:auto}h1,h2{color:#fff7ed;letter-spacing:-.04em;line-height:1.15}
+h1{font-size:clamp(30px,5vw,48px)}h2{margin-top:36px}p,li{max-width:76ch}
+pre{background:#1b1c23;overflow:auto;padding:20px;font:14px/1.6 monospace;border:1px solid #383943;border-radius:10px}
+code{color:#ade6df;overflow-wrap:anywhere}pre code{overflow-wrap:normal}
+button{float:right;background:#34271f;color:#ffc69e;border:1px solid #ffae76;padding:6px 12px;border-radius:6px;cursor:pointer}
+dt{margin-top:16px;color:#fff7ed;font-weight:650}dd{margin:4px 0 0}summary{cursor:pointer;color:#ffc69e}
+</style>
+<main>
+<header><strong>GODOT 4.8 / VULKAN</strong><a href="index.html">Comparisons</a><a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></header>
+<h1>Use ray tracing in your scene</h1>
+<nav><a href="#install">Install</a><a href="#setup">First scene</a><a href="#effects">Tune effects</a><a href="#runtime">Runtime controls</a><a href="#support">Troubleshooting</a></nav>
+<h2 id="install">Install the plugin</h2>
+<ol><li>Close Godot. Download the <a href="https://github.com/scottdavis/godot_hardware_raytracing/releases/latest">latest plugin ZIP</a> for your platform or choose the all-platform archive. Reflections require 0.2.0 or later.</li>
+<li>Extract beside <code>project.godot</code>. Check that <code>addons/hardware_raytracing/bin/</code> contains your native library.</li>
+<li>Open the project in standard-precision Godot 4.8. Use Forward+ with Vulkan, one camera view and 3D MSAA disabled. Let shader imports finish.</li></ol>
+<h2 id="setup">First scene</h2>
+<p>Attach the script below to World. Make Camera3D current and aim it at a polished floor with a brightly colored box above it. Set the floor roughness to 0.05. Add a light so the box is visible.</p>
+<pre>World (Node3D)
+├── Camera3D
+├── DirectionalLight3D
+└── Geometry (Node3D)
+    ├── Floor (MeshInstance3D)
+    └── Panel (MeshInstance3D)</pre>
+<p>Keep the geometry branch small. The plugin collects visible rigid meshes under it each frame. Skinned animation, particles and MultiMesh instances are outside this example.</p>
+<h3>World.gd</h3>
+<pre><code>extends Node3D
+
+const RT = preload("res://addons/hardware_raytracing/ray_traced_ao.gd")
+var lighting: RT
+
+func _ready() -&gt; void:
+	var effect := RT.new()
+	var reason := effect.support_message()
+	if not reason.is_empty() or get_viewport().msaa_3d != Viewport.MSAA_DISABLED:
+		print(reason if not reason.is_empty() else "Disable 3D MSAA for ray tracing.")
+		effect.free()
+		return
+
+	lighting = effect
+	lighting.scene_root = $Geometry
+	lighting.half_resolution = true
+	lighting.temporal = true
+	lighting.samples = 3
+	lighting.strength = 0.75
+	lighting.gi_strength = 0.5
+	lighting.gi_samples = 2
+	lighting.reflection_strength = 0.8
+	lighting.offscreen_reflections = true
+	$Camera3D.add_child(lighting)</code></pre>
+<h2 id="effects">Tune effects</h2>
+<dl>
+<dt><a href="index.html#contacts">Ambient occlusion</a></dt><dd><code>strength</code> darkens contacts. Start with <code>radius = 1.5</code> meters. Disable built-in SSAO when this pass is active to avoid doubling shadows.</dd>
+<dt><a href="index.html#bounce">Global illumination</a></dt><dd><code>gi_strength</code> adds bounced light from visible surfaces. Start with two samples. Turn off SSIL when replacing it and leave temporal filtering on to reduce noise.</dd>
+<dt><a href="index.html#reflections">Reflections</a></dt><dd>Set <code>reflection_strength</code> above zero. Surfaces at or above <code>reflection_max_roughness</code> skip the ray. Roughness fades the reflection without blurring it. The reflection pass stays full resolution.</dd>
+<dt><a href="index.html#offscreen">Off-screen hits</a></dt><dd>Move the panel above the camera frame. A mirror ray can still hit it. The fallback uses emission plus linear albedo scaled by <code>offscreen_ambient</code> (default 0.18). Lower this in dark rooms. Textures and custom shader lighting need a representative linear HDR color, as shown below.</dd>
+<dt>Sun shadows</dt><dd>For an optional ray-traced sun, assign <code>lighting.sun = $DirectionalLight3D</code> and <code>lighting.sun_strength = 0.6</code> after the support check. Disable raster shadows on that light while active and restore them on removal. The example keeps raster shadows.</dd>
+</dl>
+<h2 id="runtime">Runtime controls</h2>
+<p>Append these functions to World.gd. Call <code>set_panel_color()</code> to override the panel color for off-screen hits. Removing the effect restores the previous camera compositor.</p>
+<pre><code>func set_mirror_enabled(enabled: bool) -&gt; void:
+	if is_instance_valid(lighting):
+		lighting.reflection_strength = 0.8 if enabled else 0.0
+
+func set_panel_color() -&gt; void:
+	$Geometry/Panel.set_meta("rt_reflection_color", Color(2.0, 0.4, 0.05))
+
+func remove_effect() -&gt; void:
+	if is_instance_valid(lighting):
+		lighting.queue_free()
+		lighting = null</code></pre>
+<h2 id="support">Troubleshooting</h2>
+<p>DirectX 12 supports DXR. Godot 4.8’s D3D12 driver does not expose the ray queries used here. On Windows we verified Vulkan on an RTX 4080 SUPER. Linux and macOS GPU rendering remain unverified.</p>
+<p>Try <code>godot --rendering-driver vulkan</code>. If the extension is unavailable, check the platform library and restart the editor. For the complete demo, extract the matching source archive and add the plugin ZIP there.</p>
+<a href="https://github.com/scottdavis/godot_hardware_raytracing#build-and-run">Build from source and run GPU tests ↗</a>
+</main>
+<script>
+for(const code of document.querySelectorAll('pre code')){
+ const button=document.createElement('button');
+ button.textContent='Copy code';
+ button.onclick=async()=>{
+  try{await navigator.clipboard.writeText(code.textContent);button.textContent='Copied'}
+  catch{window.getSelection().selectAllChildren(code);button.textContent='Selected'}
+  setTimeout(()=>button.textContent='Copy code',2000);
+ };
+ code.parentElement.previousElementSibling.before(button);
+}
+</script>
+</html>
