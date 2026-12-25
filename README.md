@@ -10,7 +10,7 @@ its orange light also reaches nearby rocks.
 [Watch GI off vs. on with FPS and VRAM](https://scottdavis.github.io/godot_hardware_raytracing/#bounce-film) · [See contact shadows without the glow](https://scottdavis.github.io/godot_hardware_raytracing/#contacts)
 
 Drag across the boulder to reveal the orange light bouncing off the lava.
-Switch between diffuse GI, the full lighting stack and SSAO versus ray-traced AO.
+Choose a lighting effect, then select **Slider** or **Video**. Expand the settings below each comparison for capture details.
 
 ## [Drag to compare off-screen reflections](https://scottdavis.github.io/godot_hardware_raytracing/#offscreen)
 
@@ -285,9 +285,12 @@ godot --rendering-driver vulkan --script tests/reflections.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/reflections.gd -- --require-rt --half
 godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --half
+godot --render-thread separate --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --half
 godot --rendering-driver vulkan --script tests/caldera.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/ao_benchmark.gd
 ```
+
+To exercise the experimental dedicated render thread, add `--render-thread separate` before `--script`. On Windows with Godot 4.8 Mono and Vulkan, even an empty project logged a `RenderingDevice.finalize` error and two leaked objects on shutdown in this mode. The default thread mode exited cleanly.
 
 The benchmark reports median whole-frame time over three 180-frame runs
 of the same animation with GI and sunlight shadows disabled. Subtract the

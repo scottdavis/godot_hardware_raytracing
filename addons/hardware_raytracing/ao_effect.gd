@@ -35,6 +35,15 @@ var _valid := false
 var _last_frame := -1
 var _failed := false
 
+# Load resources on the main thread before the compositor starts rendering.
+var _trace_file: RDShaderFile = load("res://addons/hardware_raytracing/ao.glsl")
+var _resolve_file: RDShaderFile = load("res://addons/hardware_raytracing/ao_resolve.glsl")
+var _upsample_file: RDShaderFile = load("res://addons/hardware_raytracing/ao_upsample.glsl")
+var _reflection_files: Array[RDShaderFile] = [
+	load("res://addons/hardware_raytracing/reflections.glsl"),
+	load("res://addons/hardware_raytracing/reflection_apply.glsl"),
+]
+
 func _init() -> void:
 	effect_callback_type = EFFECT_CALLBACK_TYPE_POST_OPAQUE
 	needs_normal_roughness = true
@@ -111,7 +120,7 @@ func release() -> void:
 	_sampler = RID()
 
 func _prepare(rd: RenderingDevice) -> bool:
-	var file: RDShaderFile = load("res://addons/hardware_raytracing/ao.glsl")
+	var file := _trace_file
 	if not file:
 		return false
 	var spirv := file.get_spirv()
@@ -121,7 +130,7 @@ func _prepare(rd: RenderingDevice) -> bool:
 	if not _shader.is_valid():
 		return false
 	_pipeline = rd.compute_pipeline_create(_shader)
-	var resolve: RDShaderFile = load("res://addons/hardware_raytracing/ao_resolve.glsl")
+	var resolve := _resolve_file
 	if not resolve:
 		return false
 	var resolve_spirv := resolve.get_spirv()
@@ -176,9 +185,7 @@ func _sync_materials(rd: RenderingDevice) -> int:
 	return count
 
 func _prepare_reflections(rd: RenderingDevice) -> bool:
-	for path: String in ["res://addons/hardware_raytracing/reflections.glsl",
-			"res://addons/hardware_raytracing/reflection_apply.glsl"]:
-		var file := load(path) as RDShaderFile
+	for file in _reflection_files:
 		var spirv := file.get_spirv() if file else null
 		if not spirv or not spirv.compile_error_compute.is_empty():
 			return false
@@ -333,7 +340,7 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	var up := RID()
 	if half_res:
 		if not _up_pipeline.is_valid():
-			var file: RDShaderFile = load("res://addons/hardware_raytracing/ao_upsample.glsl")
+			var file := _upsample_file
 			var spirv := file.get_spirv() if file else null
 			if not spirv or not spirv.compile_error_compute.is_empty():
 				_up_failed = true
