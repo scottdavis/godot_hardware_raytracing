@@ -74,6 +74,7 @@ jobs:
       - name: Package installable add-ons
         run: |
           mkdir dist
+          cp LICENSE addons/hardware_raytracing/LICENSE
           bin=addons/hardware_raytracing/bin
           mkdir -p "$bin"
           for platform in windows-x86_64 linux-x86_64 macos-universal all; do

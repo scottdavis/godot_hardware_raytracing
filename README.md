@@ -117,8 +117,7 @@ Godot registers the extension automatically. There is no editor toggle.
 
 ## Ray-traced reflections
 
-For reflections, use the current source checkout and build it as above.
-The 0.1.1 plugin ZIP predates this feature.
+Reflections require plugin 0.2.0 or later.
 
 Press **F** to compare reflections on polished obsidian. For a clearer view,
 press **B** for the courtyard, reset the camera with **R**, then press **O**.
@@ -310,3 +309,8 @@ even when both GPU readbacks match. Check the PASS lines and exit status.
 Godot 4.8 requires a nonzero hit shader table range even for inline queries.
 The Rust code supplies the encoded zero-offset range for this version.
 Recheck this workaround when changing engine versions.
+
+## License
+
+The plugin, demo code and documentation use the [MIT License](LICENSE).
+The Forgefire meshes in `caldera/` are separate game assets and are excluded from this license.
