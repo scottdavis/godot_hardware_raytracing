@@ -21,16 +21,31 @@ const HOVER_PEDESTAL_TOP_Y: float = 0.14
 const HOVER_CUBE_HALF: float = 0.21
 const HOVER_BASE_POS: Vector3 = Vector3(-2.38, 0.0, 1.55)
 
+const DEFAULT_AO_RADIUS: float = 1.20
+const DEFAULT_AO_STRENGTH: float = 0.85
+const DEFAULT_AO_SAMPLES: int = 8
+
+const DEFAULT_SUN_STRENGTH: float = 0.62
+const DEFAULT_SUN_ANGLE: float = 1.5
+const DEFAULT_SUN_SAMPLES: int = 2
+
 @onready var _camera: Camera3D = $Camera3D
 @onready var _scene_root: Node3D = $SceneRoot
 @onready var _world_env: WorldEnvironment = $WorldEnvironment
+@onready var _key_light: DirectionalLight3D = $KeyLight
 
 var _ao: Node = null
 var _ao_supported: bool = false
-var _ao_active: bool = true
-var _ao_radius: float = 1.20
-var _ao_strength: float = 0.85
-var _ao_samples: int = 8
+var _ao_enabled: bool = true
+var _ao_radius: float = DEFAULT_AO_RADIUS
+var _ao_strength: float = DEFAULT_AO_STRENGTH
+var _ao_samples: int = DEFAULT_AO_SAMPLES
+
+var _sun_enabled: bool = true
+var _sun_strength: float = DEFAULT_SUN_STRENGTH
+var _sun_angle: float = DEFAULT_SUN_ANGLE
+var _sun_samples: int = DEFAULT_SUN_SAMPLES
+var _temporal_enabled: bool = true
 
 var _motion_paused: bool = false
 var _motion_time: float = 0.0
@@ -45,14 +60,25 @@ var _orb_prev_pos: Vector3 = Vector3.ZERO
 var _hover_block: Node3D = null
 
 var _ao_button: Button = null
+var _sun_button: Button = null
+var _temporal_button: Button = null
 var _pause_button: Button = null
+var _ao_controls: VBoxContainer = null
+var _sun_controls: VBoxContainer = null
 var _radius_slider: HSlider = null
 var _radius_value: Label = null
 var _strength_slider: HSlider = null
 var _strength_value: Label = null
 var _samples_slider: HSlider = null
 var _samples_value: Label = null
+var _sun_strength_slider: HSlider = null
+var _sun_strength_value: Label = null
+var _sun_angle_slider: HSlider = null
+var _sun_angle_value: Label = null
+var _sun_samples_slider: HSlider = null
+var _sun_samples_value: Label = null
 var _status_notice: Label = null
+var _hint_label: Label = null
 var _fps_label: Label = null
 var _fps_accum: float = 0.0
 
@@ -339,19 +365,36 @@ func _add_mesh(parent: Node3D, node_name: String, mesh: Mesh, pos: Vector3, mat:
 	return mi
 
 
+func _effective_ao_strength() -> float:
+	return _ao_strength if (_ao_supported and _ao_enabled) else 0.0
+
+
+func _effective_sun_strength() -> float:
+	return _sun_strength if (_ao_supported and _sun_enabled) else 0.0
+
+
 func _setup_ray_traced_ao() -> void:
 	var ao_instance: Variant = RAY_TRACED_AO_SCRIPT.new()
 	if not (ao_instance is Node):
 		_ao_supported = false
-		_ao_active = false
+		_ao_enabled = false
+		_sun_enabled = false
+		_temporal_enabled = false
+		if _key_light != null:
+			_key_light.shadow_enabled = true
 		return
 
 	_ao = ao_instance as Node
 	_ao.set("scene_root", _scene_root)
-	_ao.set("active", _ao_active)
+	_ao.set("sun", _key_light)
+	_ao.set("active", true)
 	_ao.set("radius", _ao_radius)
-	_ao.set("strength", _ao_strength)
+	_ao.set("strength", _ao_strength if _ao_enabled else 0.0)
 	_ao.set("samples", _ao_samples)
+	_ao.set("sun_strength", _sun_strength if _sun_enabled else 0.0)
+	_ao.set("sun_angle", _sun_angle)
+	_ao.set("sun_samples", _sun_samples)
+	_ao.set("temporal", _temporal_enabled)
 	_camera.add_child(_ao)
 
 	if _ao.has_method("is_supported"):
@@ -359,9 +402,21 @@ func _setup_ray_traced_ao() -> void:
 	else:
 		_ao_supported = false
 
-	if not _ao_supported:
-		_ao_active = false
+	if _ao_supported:
+		_ao.set("active", true)
+		_ao.set("strength", _effective_ao_strength())
+		_ao.set("sun_strength", _effective_sun_strength())
+		if _key_light != null:
+			# Keep raster sun shadows off while hardware RT is supported so toggling S
+			# compares ray-traced sunlight shadows cleanly against unshadowed direct light.
+			_key_light.shadow_enabled = false
+	else:
+		_ao_enabled = false
+		_sun_enabled = false
+		_temporal_enabled = false
 		_ao.set("active", false)
+		if _key_light != null:
+			_key_light.shadow_enabled = true
 
 
 func _process(delta: float) -> void:
@@ -436,6 +491,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if key_event.keycode == KEY_SPACE:
 				_toggle_ao()
 				get_viewport().set_input_as_handled()
+			elif key_event.keycode == KEY_S:
+				_toggle_sun()
+				get_viewport().set_input_as_handled()
+			elif key_event.keycode == KEY_T:
+				_toggle_temporal()
+				get_viewport().set_input_as_handled()
 			elif key_event.keycode == KEY_P:
 				_toggle_motion()
 				get_viewport().set_input_as_handled()
@@ -466,8 +527,34 @@ func _unhandled_input(event: InputEvent) -> void:
 func _toggle_ao() -> void:
 	if not _ao_supported or _ao == null:
 		return
-	_ao_active = not _ao_active
-	_ao.set("active", _ao_active)
+	_ao_enabled = not _ao_enabled
+	if _ao_enabled and _ao_strength <= 0.001:
+		_ao_strength = DEFAULT_AO_STRENGTH
+		if _strength_slider != null:
+			_strength_slider.set_value_no_signal(_ao_strength)
+	_ao.set("active", true)
+	_ao.set("strength", _effective_ao_strength())
+	_sync_hud_state()
+
+
+func _toggle_sun() -> void:
+	if not _ao_supported or _ao == null:
+		return
+	_sun_enabled = not _sun_enabled
+	if _sun_enabled and _sun_strength <= 0.001:
+		_sun_strength = DEFAULT_SUN_STRENGTH
+		if _sun_strength_slider != null:
+			_sun_strength_slider.set_value_no_signal(_sun_strength)
+	_ao.set("active", true)
+	_ao.set("sun_strength", _effective_sun_strength())
+	_sync_hud_state()
+
+
+func _toggle_temporal() -> void:
+	if not _ao_supported or _ao == null:
+		return
+	_temporal_enabled = not _temporal_enabled
+	_ao.set("temporal", _temporal_enabled)
 	_sync_hud_state()
 
 
@@ -493,10 +580,15 @@ func _on_radius_changed(value: float) -> void:
 
 func _on_strength_changed(value: float) -> void:
 	_ao_strength = clampf(value, 0.0, 1.0)
-	if _ao != null:
-		_ao.set("strength", _ao_strength)
-	if _strength_value != null:
-		_strength_value.text = "%.2f" % _ao_strength
+	if _ao_supported:
+		if _ao_strength > 0.0 and not _ao_enabled:
+			_ao_enabled = true
+		elif _ao_strength <= 0.0 and _ao_enabled:
+			_ao_enabled = false
+		if _ao != null:
+			_ao.set("active", true)
+			_ao.set("strength", _effective_ao_strength())
+	_sync_hud_state()
 
 
 func _on_samples_changed(value: float) -> void:
@@ -507,67 +599,141 @@ func _on_samples_changed(value: float) -> void:
 		_samples_value.text = "%d" % _ao_samples
 
 
+func _on_sun_strength_changed(value: float) -> void:
+	_sun_strength = clampf(value, 0.0, 1.0)
+	if _ao_supported:
+		if _sun_strength > 0.0 and not _sun_enabled:
+			_sun_enabled = true
+		elif _sun_strength <= 0.0 and _sun_enabled:
+			_sun_enabled = false
+		if _ao != null:
+			_ao.set("active", true)
+			_ao.set("sun_strength", _effective_sun_strength())
+	_sync_hud_state()
+
+
+func _on_sun_angle_changed(value: float) -> void:
+	_sun_angle = clampf(value, 0.0, 10.0)
+	if _ao != null:
+		_ao.set("sun_angle", _sun_angle)
+	if _sun_angle_value != null:
+		_sun_angle_value.text = "%.1f°" % _sun_angle
+
+
+func _on_sun_samples_changed(value: float) -> void:
+	_sun_samples = clampi(int(roundf(value)), 1, 8)
+	if _ao != null:
+		_ao.set("sun_samples", _sun_samples)
+	if _sun_samples_value != null:
+		_sun_samples_value.text = "%d" % _sun_samples
+
+
 func _build_hud() -> void:
 	var hud: CanvasLayer = CanvasLayer.new()
 	hud.name = "HudLayer"
 	add_child(hud)
 
-	# Top-left compact translucent control card.
+	# Top-left compact translucent control card sized to avoid overlap at 640x640.
 	var card: PanelContainer = PanelContainer.new()
-	card.position = Vector2(14.0, 14.0)
-	card.custom_minimum_size = Vector2(226.0, 0.0)
-	card.add_theme_stylebox_override("panel", _make_glass_style(8, 10, 8))
+	card.position = Vector2(12.0, 12.0)
+	card.custom_minimum_size = Vector2(228.0, 0.0)
+	card.add_theme_stylebox_override("panel", _make_glass_style(8, 9, 7))
 	hud.add_child(card)
 
 	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 6)
+	vbox.add_theme_constant_override("separation", 4)
 	card.add_child(vbox)
 
-	# Header row: title + AO toggle badge + Motion toggle badge.
+	# Header row: title + Motion pause toggle.
 	var header: HBoxContainer = HBoxContainer.new()
 	header.add_theme_constant_override("separation", 6)
 	vbox.add_child(header)
 
 	var title: Label = Label.new()
-	title.text = "Contact shading"
+	title.text = "Ray-Traced Lighting"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_font_size_override("font_size", 13)
+	title.add_theme_font_size_override("font_size", 12)
 	title.add_theme_color_override("font_color", Color(0.96, 0.94, 0.90))
 	header.add_child(title)
 
-	_ao_button = _make_pill_button("AO ON")
-	_ao_button.pressed.connect(_toggle_ao)
-	header.add_child(_ao_button)
-
-	_pause_button = _make_pill_button("LIVE")
+	_pause_button = _make_pill_button("LIVE", 54.0)
+	_pause_button.tooltip_text = "Pause or resume moving objects (P)"
 	_pause_button.pressed.connect(_toggle_motion)
 	header.add_child(_pause_button)
 
-	var divider: ColorRect = ColorRect.new()
-	divider.custom_minimum_size = Vector2(0.0, 1.0)
-	divider.color = Color(1.0, 1.0, 1.0, 0.12)
-	vbox.add_child(divider)
+	vbox.add_child(_make_divider(0.14))
 
-	# Parameter sliders.
-	var r_row: Array[Control] = _add_slider_row(vbox, "Radius", 0.20, 3.00, 0.05, _ao_radius)
+	# Ambient Occlusion section (Space).
+	var ao_row: Array[Control] = _add_toggle_header(vbox, "Ambient Occlusion (Space)", "ON")
+	_ao_button = ao_row[1] as Button
+	_ao_button.tooltip_text = "Toggle ray-traced ambient occlusion (Space). Leaves sunlight shadows independent."
+	_ao_button.pressed.connect(_toggle_ao)
+
+	_ao_controls = VBoxContainer.new()
+	_ao_controls.add_theme_constant_override("separation", 2)
+	vbox.add_child(_ao_controls)
+
+	var r_row: Array[Control] = _add_slider_row(_ao_controls, "Radius", 0.20, 3.00, 0.05, _ao_radius)
 	_radius_slider = r_row[0] as HSlider
 	_radius_value = r_row[1] as Label
+	_radius_slider.tooltip_text = "Ambient occlusion search radius in meters"
 	_radius_slider.value_changed.connect(_on_radius_changed)
 
-	var s_row: Array[Control] = _add_slider_row(vbox, "Strength", 0.0, 1.0, 0.05, _ao_strength)
+	var s_row: Array[Control] = _add_slider_row(_ao_controls, "Strength", 0.0, 1.0, 0.05, _ao_strength)
 	_strength_slider = s_row[0] as HSlider
 	_strength_value = s_row[1] as Label
+	_strength_slider.tooltip_text = "Ambient occlusion darkening intensity (0 disables AO)"
 	_strength_slider.value_changed.connect(_on_strength_changed)
 
-	var n_row: Array[Control] = _add_slider_row(vbox, "Samples", 1.0, 32.0, 1.0, float(_ao_samples))
+	var n_row: Array[Control] = _add_slider_row(_ao_controls, "Samples", 1.0, 32.0, 1.0, float(_ao_samples))
 	_samples_slider = n_row[0] as HSlider
 	_samples_value = n_row[1] as Label
+	_samples_slider.tooltip_text = "AO rays per pixel"
 	_samples_slider.value_changed.connect(_on_samples_changed)
 
+	vbox.add_child(_make_divider(0.10))
+
+	# Sunlight Ray Shadows section (S).
+	var sun_row: Array[Control] = _add_toggle_header(vbox, "Sunlight Shadows (S)", "ON")
+	_sun_button = sun_row[1] as Button
+	_sun_button.tooltip_text = "Toggle ray-traced shadows from KeyLight (S). Raster shadows stay off while RT is supported."
+	_sun_button.pressed.connect(_toggle_sun)
+
+	_sun_controls = VBoxContainer.new()
+	_sun_controls.add_theme_constant_override("separation", 2)
+	vbox.add_child(_sun_controls)
+
+	var sun_str_row: Array[Control] = _add_slider_row(_sun_controls, "Strength", 0.0, 1.0, 0.01, _sun_strength)
+	_sun_strength_slider = sun_str_row[0] as HSlider
+	_sun_strength_value = sun_str_row[1] as Label
+	_sun_strength_slider.tooltip_text = "Ray-traced sunlight shadow opacity (0 disables sun shadows)"
+	_sun_strength_slider.value_changed.connect(_on_sun_strength_changed)
+
+	var sun_ang_row: Array[Control] = _add_slider_row(_sun_controls, "Angle", 0.0, 10.0, 0.1, _sun_angle)
+	_sun_angle_slider = sun_ang_row[0] as HSlider
+	_sun_angle_value = sun_ang_row[1] as Label
+	_sun_angle_slider.tooltip_text = "Sun angular radius in degrees (0.0° = hard shadow, higher = softer penumbra)"
+	_sun_angle_slider.value_changed.connect(_on_sun_angle_changed)
+
+	var sun_smp_row: Array[Control] = _add_slider_row(_sun_controls, "Samples", 1.0, 8.0, 1.0, float(_sun_samples))
+	_sun_samples_slider = sun_smp_row[0] as HSlider
+	_sun_samples_value = sun_smp_row[1] as Label
+	_sun_samples_slider.tooltip_text = "Shadow rays per pixel toward the sun disc"
+	_sun_samples_slider.value_changed.connect(_on_sun_samples_changed)
+
+	vbox.add_child(_make_divider(0.10))
+
+	# Temporal Denoising toggle (T).
+	var temp_row: Array[Control] = _add_toggle_header(vbox, "Temporal Denoise (T)", "ON")
+	_temporal_button = temp_row[1] as Button
+	_temporal_button.tooltip_text = "Toggle temporal reprojection and accumulation denoising (T)"
+	_temporal_button.pressed.connect(_toggle_temporal)
+
 	_status_notice = Label.new()
-	_status_notice.text = str(_ao.call(&"support_message")) if _ao else "AO unavailable."
+	var reason: String = str(_ao.call(&"support_message")) if (_ao != null and _ao.has_method("support_message")) else "Hardware ray queries unavailable."
+	_status_notice.text = "%s Raster sun shadows remain active." % reason
 	_status_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status_notice.add_theme_font_size_override("font_size", 11)
+	_status_notice.add_theme_font_size_override("font_size", 10)
 	_status_notice.add_theme_color_override("font_color", Color(0.95, 0.56, 0.48))
 	_status_notice.visible = false
 	vbox.add_child(_status_notice)
@@ -576,10 +742,10 @@ func _build_hud() -> void:
 	var fps_panel: PanelContainer = PanelContainer.new()
 	fps_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	fps_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	fps_panel.offset_left = -84.0
-	fps_panel.offset_top = 14.0
-	fps_panel.offset_right = -14.0
-	fps_panel.offset_bottom = 40.0
+	fps_panel.offset_left = -78.0
+	fps_panel.offset_top = 12.0
+	fps_panel.offset_right = -12.0
+	fps_panel.offset_bottom = 36.0
 	fps_panel.add_theme_stylebox_override("panel", _make_glass_style(6, 8, 4))
 	hud.add_child(fps_panel)
 
@@ -590,24 +756,49 @@ func _build_hud() -> void:
 	_fps_label.add_theme_color_override("font_color", Color(0.86, 0.90, 0.94))
 	fps_panel.add_child(_fps_label)
 
-	# Bottom-center single-line keybind bar.
+	# Bottom-center compact hint bar sized to fit cleanly within 640px width.
 	var hint_panel: PanelContainer = PanelContainer.new()
 	hint_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	hint_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	hint_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	hint_panel.offset_left = 0.0
 	hint_panel.offset_right = 0.0
-	hint_panel.offset_top = -40.0
-	hint_panel.offset_bottom = -14.0
-	hint_panel.add_theme_stylebox_override("panel", _make_glass_style(6, 12, 4))
+	hint_panel.offset_top = -12.0
+	hint_panel.offset_bottom = -12.0
+	hint_panel.add_theme_stylebox_override("panel", _make_glass_style(6, 10, 5))
 	hud.add_child(hint_panel)
 
-	var hint: Label = Label.new()
-	hint.text = "Watch the shading under the rolling ball. Press Space to compare.\nSpace  Toggle AO   |   P  Pause   |   Drag  Orbit   |   Scroll  Zoom   |   R  Reset"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color(0.86, 0.88, 0.91, 0.92))
-	hint_panel.add_child(hint)
+	_hint_label = Label.new()
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint_label.add_theme_font_size_override("font_size", 10)
+	_hint_label.add_theme_color_override("font_color", Color(0.86, 0.88, 0.91, 0.94))
+	hint_panel.add_child(_hint_label)
+
+
+func _make_divider(alpha: float) -> ColorRect:
+	var divider: ColorRect = ColorRect.new()
+	divider.custom_minimum_size = Vector2(0.0, 1.0)
+	divider.color = Color(1.0, 1.0, 1.0, alpha)
+	return divider
+
+
+func _add_toggle_header(parent: VBoxContainer, caption: String, initial_state: String) -> Array[Control]:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	parent.add_child(row)
+
+	var label: Label = Label.new()
+	label.text = caption
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_font_size_override("font_size", 10)
+	label.add_theme_color_override("font_color", Color(0.90, 0.93, 0.96))
+	row.add_child(label)
+
+	var btn: Button = _make_pill_button(initial_state, 48.0)
+	row.add_child(btn)
+
+	var out: Array[Control] = [label, btn]
+	return out
 
 
 func _add_slider_row(
@@ -624,9 +815,9 @@ func _add_slider_row(
 
 	var label: Label = Label.new()
 	label.text = caption
-	label.custom_minimum_size = Vector2(54.0, 0.0)
-	label.add_theme_font_size_override("font_size", 11)
-	label.add_theme_color_override("font_color", Color(0.78, 0.81, 0.85))
+	label.custom_minimum_size = Vector2(50.0, 0.0)
+	label.add_theme_font_size_override("font_size", 10)
+	label.add_theme_color_override("font_color", Color(0.76, 0.80, 0.85))
 	row.add_child(label)
 
 	var slider: HSlider = HSlider.new()
@@ -640,9 +831,9 @@ func _add_slider_row(
 	row.add_child(slider)
 
 	var readout: Label = Label.new()
-	readout.custom_minimum_size = Vector2(40.0, 0.0)
+	readout.custom_minimum_size = Vector2(38.0, 0.0)
 	readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	readout.add_theme_font_size_override("font_size", 11)
+	readout.add_theme_font_size_override("font_size", 10)
 	readout.add_theme_color_override("font_color", Color(0.95, 0.94, 0.90))
 	row.add_child(readout)
 
@@ -663,12 +854,12 @@ func _make_glass_style(radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
 	return box
 
 
-func _make_pill_button(caption: String) -> Button:
+func _make_pill_button(caption: String, min_width: float = 48.0) -> Button:
 	var btn: Button = Button.new()
 	btn.text = caption
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.add_theme_font_size_override("font_size", 10)
-	btn.custom_minimum_size = Vector2(48.0, 20.0)
+	btn.custom_minimum_size = Vector2(min_width, 19.0)
 	return btn
 
 
@@ -678,8 +869,8 @@ func _style_pill_button(btn: Button, bg: Color, text_color: Color) -> void:
 	normal.set_corner_radius_all(4)
 	normal.content_margin_left = 6.0
 	normal.content_margin_right = 6.0
-	normal.content_margin_top = 2.0
-	normal.content_margin_bottom = 2.0
+	normal.content_margin_top = 1.0
+	normal.content_margin_bottom = 1.0
 
 	var hover: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
 	hover.bg_color = bg.lightened(0.12)
@@ -704,20 +895,54 @@ func _sync_hud_state() -> void:
 		_strength_value.text = "%.2f" % _ao_strength
 	if _samples_value != null:
 		_samples_value.text = "%d" % _ao_samples
+	if _sun_strength_value != null:
+		_sun_strength_value.text = "%.2f" % _sun_strength
+	if _sun_angle_value != null:
+		_sun_angle_value.text = "%.1f°" % _sun_angle
+	if _sun_samples_value != null:
+		_sun_samples_value.text = "%d" % _sun_samples
 
 	if _ao_button != null:
 		if not _ao_supported:
 			_ao_button.text = "N/A"
 			_ao_button.disabled = true
 			_style_pill_button(_ao_button, Color(0.45, 0.22, 0.22, 0.85), Color(0.98, 0.82, 0.80))
-		elif _ao_active:
-			_ao_button.text = "AO ON"
+		elif _ao_enabled:
+			_ao_button.text = "ON"
 			_ao_button.disabled = false
 			_style_pill_button(_ao_button, Color(0.24, 0.56, 0.52, 0.92), Color(0.97, 0.99, 0.98))
 		else:
-			_ao_button.text = "AO OFF"
+			_ao_button.text = "OFF"
 			_ao_button.disabled = false
 			_style_pill_button(_ao_button, Color(0.26, 0.29, 0.34, 0.88), Color(0.80, 0.83, 0.88))
+
+	if _sun_button != null:
+		if not _ao_supported:
+			_sun_button.text = "RASTER"
+			_sun_button.disabled = true
+			_style_pill_button(_sun_button, Color(0.46, 0.34, 0.22, 0.88), Color(0.96, 0.88, 0.78))
+		elif _sun_enabled:
+			_sun_button.text = "ON"
+			_sun_button.disabled = false
+			_style_pill_button(_sun_button, Color(0.68, 0.50, 0.22, 0.94), Color(0.99, 0.97, 0.92))
+		else:
+			_sun_button.text = "OFF"
+			_sun_button.disabled = false
+			_style_pill_button(_sun_button, Color(0.26, 0.29, 0.34, 0.88), Color(0.80, 0.83, 0.88))
+
+	if _temporal_button != null:
+		if not _ao_supported:
+			_temporal_button.text = "N/A"
+			_temporal_button.disabled = true
+			_style_pill_button(_temporal_button, Color(0.45, 0.22, 0.22, 0.85), Color(0.98, 0.82, 0.80))
+		elif _temporal_enabled:
+			_temporal_button.text = "ON"
+			_temporal_button.disabled = false
+			_style_pill_button(_temporal_button, Color(0.30, 0.46, 0.66, 0.92), Color(0.95, 0.98, 1.00))
+		else:
+			_temporal_button.text = "OFF"
+			_temporal_button.disabled = false
+			_style_pill_button(_temporal_button, Color(0.26, 0.29, 0.34, 0.88), Color(0.80, 0.83, 0.88))
 
 	if _pause_button != null:
 		if _motion_paused:
@@ -734,5 +959,23 @@ func _sync_hud_state() -> void:
 		_strength_slider.editable = sliders_editable
 	if _samples_slider != null:
 		_samples_slider.editable = sliders_editable
+	if _sun_strength_slider != null:
+		_sun_strength_slider.editable = sliders_editable
+	if _sun_angle_slider != null:
+		_sun_angle_slider.editable = sliders_editable
+	if _sun_samples_slider != null:
+		_sun_samples_slider.editable = sliders_editable
+
+	if _ao_controls != null:
+		_ao_controls.modulate = Color(1.0, 1.0, 1.0, 1.0 if (_ao_supported and _ao_enabled) else 0.52)
+	if _sun_controls != null:
+		_sun_controls.modulate = Color(1.0, 1.0, 1.0, 1.0 if (_ao_supported and _sun_enabled) else 0.52)
+
 	if _status_notice != null:
 		_status_notice.visible = not _ao_supported
+
+	if _hint_label != null:
+		if _ao_supported:
+			_hint_label.text = "Compare ray sun shadows (S), contact AO (Space), and temporal denoise (T).\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
+		else:
+			_hint_label.text = "Hardware ray queries unavailable. Showing raster KeyLight shadow fallback.\nP Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"

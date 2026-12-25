@@ -9,6 +9,17 @@ var _pipeline := RID()
 var _resolve_shader := RID()
 var _resolve_pipeline := RID()
 var _sampler := RID()
+var _sun := Vector4.ZERO
+var _settings := Vector4.ZERO
+var _light_buffer := RID()
+var _weight := -1.0
+var _sequence := 0
+var _history: Array[RID] = []
+var _size := Vector2i.ZERO
+var _previous_light := Vector3.ZERO
+var _previous_vp := Projection()
+var _valid := false
+var _last_frame := -1
 var _failed := false
 
 func _init() -> void:
@@ -17,18 +28,54 @@ func _init() -> void:
 	access_resolved_color = true
 	access_resolved_depth = true
 
-func receive(frame: RefCounted, params: Vector4) -> void:
+func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, weight: float) -> void:
+	if _params != params or _settings != settings or _sun.w != light.w or _weight != weight:
+		_valid = false
+	_sun = light
+	_settings = settings
+	_weight = weight
 	_frame = frame
 	_params = params
+
+func invalidate() -> void:
+	_valid = false
+	_frame = null
+
+func _free_history(rd: RenderingDevice) -> void:
+	_valid = false
+	for texture in _history:
+		if rd.texture_is_valid(texture):
+			rd.free_rid(texture)
+	_history.clear()
+
+func _ensure_history(rd: RenderingDevice, size: Vector2i) -> bool:
+	if _history.size() == 2 and size == _size:
+		return true
+	_free_history(rd)
+	_size = size
+	var format := RDTextureFormat.new()
+	format.width = size.x
+	format.height = size.y
+	format.format = RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
+	format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+	for i in 2:
+		var texture := rd.texture_create(format, RDTextureView.new())
+		if not rd.texture_is_valid(texture):
+			_free_history(rd)
+			return false
+		_history.append(texture)
+	return true
 
 func release() -> void:
 	_frame = null
 	_scene = null
 	var rd := RenderingServer.get_rendering_device()
 	if rd:
-		for rid: RID in [_pipeline, _resolve_pipeline, _shader, _resolve_shader, _sampler]:
+		_free_history(rd)
+		for rid: RID in [_light_buffer, _pipeline, _resolve_pipeline, _shader, _resolve_shader, _sampler]:
 			if rid.is_valid():
 				rd.free_rid(rid)
+	_light_buffer = RID()
 	_resolve_shader = RID()
 	_resolve_pipeline = RID()
 	_pipeline = RID()
@@ -56,8 +103,9 @@ func _prepare(rd: RenderingDevice) -> bool:
 	if not _resolve_pipeline.is_valid():
 		return false
 	_sampler = rd.sampler_create(RDSamplerState.new())
+	_light_buffer = rd.uniform_buffer_create(32)
 	_scene = ClassDB.instantiate(&"RtRenderScene") as RefCounted
-	return _pipeline.is_valid() and _sampler.is_valid()
+	return _pipeline.is_valid() and _sampler.is_valid() and _light_buffer.is_valid()
 
 func _uniform(binding: int, kind: RenderingDevice.UniformType, rid: RID) -> RDUniform:
 	var u := RDUniform.new()
@@ -91,6 +139,7 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		return
 	var tlas: RID = _scene.call(&"update_scene", rd, _frame)
 	if not tlas.is_valid():
+		_valid = false
 		return
 	var size := buffers.get_internal_size()
 	if not buffers.has_texture(&"hardware_rt", &"visibility"):
@@ -100,22 +149,33 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	var visibility := buffers.get_texture(&"hardware_rt", &"visibility")
 	if not rd.texture_is_valid(visibility) or rd.texture_get_format(visibility).texture_type != RenderingDevice.TEXTURE_TYPE_2D:
 		return
+	if not _ensure_history(rd, size):
+		return
+	var seed := _sequence if _weight >= 0 else 0
+	var lighting := PackedFloat32Array([_sun.x, _sun.y, _sun.z, _sun.w,
+		_settings.x, _settings.y, _settings.z, seed])
+	if rd.buffer_update(_light_buffer, 0, 32, lighting.to_byte_array()) != OK:
+		return
 	var uniforms: Array[RDUniform] = [
 		_uniform(0, RenderingDevice.UNIFORM_TYPE_ACCELERATION_STRUCTURE, tlas),
 		_uniform(1, RenderingDevice.UNIFORM_TYPE_IMAGE, visibility),
 		_uniform(2, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, depth),
 		_uniform(3, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, normals),
+		_uniform(4, RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, _light_buffer),
 	]
 	var bindings := UniformSetCacheRD.get_cache(_shader, 0, uniforms)
 	if not bindings.is_valid() or not rd.uniform_set_is_valid(bindings):
 		return
 	uniforms[0] = _uniform(0, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, visibility)
 	uniforms[1] = _uniform(1, RenderingDevice.UNIFORM_TYPE_IMAGE, color)
+	uniforms[4] = _uniform(4, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, _history[0])
+	uniforms.append(_uniform(5, RenderingDevice.UNIFORM_TYPE_IMAGE, _history[1]))
 	var resolve := UniformSetCacheRD.get_cache(_resolve_shader, 0, uniforms)
 	if not resolve.is_valid() or not rd.uniform_set_is_valid(resolve):
 		return
 	var scene_data := data.get_render_scene_data()
-	var inv := scene_data.get_cam_projection().inverse()
+	var projection := scene_data.get_cam_projection()
+	var inv := projection.inverse()
 	var cam := scene_data.get_cam_transform()
 	var values := PackedFloat32Array()
 	for v: Vector4 in [inv.x, inv.y, inv.z, inv.w,
@@ -123,6 +183,24 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 			Vector4(cam.basis.y.x, cam.basis.y.y, cam.basis.y.z, cam.origin.y),
 			Vector4(cam.basis.z.x, cam.basis.z.y, cam.basis.z.z, cam.origin.z), _params]:
 		values.append_array(PackedFloat32Array([v.x, v.y, v.z, v.w]))
+	# Both clip spaces use viewport Y down, matching the shader's texel coordinates.
+	if projection.y.y > 0:
+		projection = Projection(Vector4(1,0,0,0), Vector4(0,-1,0,0), Vector4(0,0,1,0), Vector4(0,0,0,1)) * projection
+	var vp := projection * Projection(cam.affine_inverse())
+	var reprojection := _previous_vp * vp.inverse()
+	var frame_id := Engine.get_frames_drawn()
+	var blend := _weight if _valid and _last_frame + 1 == frame_id else 0.0
+	# A changing time of day should not reset accumulation every frame.
+	# Fade history over a fraction of the solar disk, rejecting abrupt turns.
+	var direction := Vector3(_sun.x, _sun.y, _sun.z)
+	if _sun.w > 0:
+		var tolerance := maxf(0.002, _settings.x * 0.25)
+		blend *= 1.0 - smoothstep(0.0, tolerance, direction.distance_to(_previous_light))
+	var resolve_values := values.duplicate()
+	for col in 4:
+		for row in 4:
+			resolve_values[col * 4 + row] = reprojection[col][row]
+	resolve_values[28] = maxf(0.0, blend)
 	var list := rd.compute_list_begin()
 	rd.compute_list_bind_compute_pipeline(list, _pipeline)
 	rd.compute_list_bind_uniform_set(list, bindings, 0)
@@ -131,5 +209,12 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	rd.compute_list_add_barrier(list)
 	rd.compute_list_bind_compute_pipeline(list, _resolve_pipeline)
 	rd.compute_list_bind_uniform_set(list, resolve, 0)
+	rd.compute_list_set_push_constant(list, resolve_values.to_byte_array(), 128)
 	rd.compute_list_dispatch(list, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)
 	rd.compute_list_end()
+	_history.reverse()
+	_previous_vp = vp
+	_previous_light = direction
+	_valid = _weight > 0
+	_last_frame = frame_id
+	_sequence = (_sequence + 1) % 4096

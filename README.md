@@ -1,9 +1,13 @@
 # Godot Hardware Ray Tracing
 
 A Rust GDExtension and Forward+ compositor effect for Godot 4.8.
-Run the project and look at the floor beside the objects. Press Space to
-toggle ray-traced ambient occlusion (AO). Press P to freeze the animation
-and compare the same view. Contact areas should darken when AO is on.
+Run the courtyard and press P to pause the moving objects. Compare these effects
+from the same camera position.
+
+- S toggles sunlight shadows. Watch the long shadows cast by the columns.
+- Space toggles ambient occlusion (AO). Look under the spheres and in corners.
+- T toggles temporal denoising. Compare grain along soft shadow edges.
+- Drag to orbit, scroll to zoom and press R to reset the camera.
 
 ## Build and run
 
@@ -29,7 +33,7 @@ The native binaries are local build products. Copy the built
 `addons/hardware_raytracing` directory into a project and reopen it.
 Godot registers the extension automatically. There is no editor toggle.
 
-## Add AO to a camera
+## Add ambient occlusion and sunlight to a camera
 
 Attach a RayTracedAO node to a Camera3D and set its scene_root to a small
 subtree of opaque MeshInstance3D nodes. Alternatively, create it at runtime.
@@ -40,7 +44,13 @@ ao.scene_root = self
 ao.radius = 1.5
 ao.strength = 0.85
 ao.samples = 8
+ao.sun = $DirectionalLight3D
+ao.sun_angle = 1.5
+ao.sun_samples = 2
+ao.temporal = true
 $Camera3D.add_child(ao)
+if ao.is_supported():
+    ao.sun.shadow_enabled = false
 ```
 
 Radius and bias use world units. Increase bias for self-shadow artifacts,
@@ -50,12 +60,28 @@ Use a single-view Forward+ camera with MSAA disabled. The effect appends
 to the existing camera or world effects and restores the original camera
 compositor on removal. Unsupported devices skip the pass.
 
+The sun is optional. Its local +Z axis points toward the light. Set
+`sun_angle` to the angular radius in degrees (zero gives hard shadows),
+`sun_distance` to the maximum ray length in world units, and `sun_strength`
+to control darkening. Use `strength = 0` for sunlight alone. Avoid double
+shadows by disabling raster shadows on that light while ray tracing is active.
+The host controls the light, so restore its previous setting when removing
+the effect or switching to an unsupported camera.
+
 The main thread snapshots visible mesh instances. The render thread reuses
 the Rust acceleration structure cache and traces against world-space geometry.
-A 5x5 depth and normal guided filter smooths visibility before applying it
-to opaque color on the GPU. This can darken direct light and emission too. It is a prototype
-without temporal filtering, alpha testing, skinning or view-layer filtering.
-Keep transparent geometry outside the traced subtree.
+A 5x5 spatial filter follows depth and normal edges. Temporal filtering
+reprojects the previous visibility mask using the camera transform.
+`history_weight` controls how much history survives. Setting it to zero
+keeps the sampling pattern changing for comparison. Turning `temporal` off
+freezes the pattern. Two RGBA16F history textures require 16 bytes per pixel.
+
+This post-opaque pass multiplies the already-lit scene color, so shadows
+can also dim ambient light, other lights and emission. It does not replace
+the directional light calculation inside Forward+. Moving objects have no
+per-object motion vectors and can show residual trails. Keep transparent
+geometry outside the traced subtree. Alpha testing, skinning and view-layer
+filtering are unsupported.
 
 ## Depth diagnostic
 
@@ -104,15 +130,21 @@ MultiMesh and Terrain3D are outside the current scope.
 
 ```powershell
 godot --headless --script tests/geometry.gd
+godot --headless --script tests/courtyard.gd
 godot --headless --script tests/probe.gd
 godot --rendering-driver vulkan --script tests/probe.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/cache_probe.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/live.gd
 godot --rendering-driver vulkan --script tests/ao.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/sun.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/courtyard.gd -- --require-rt
 ```
 
 The headless checks exercise scene collection, edits and listener cleanup.
-The Vulkan checks verify distances and resource reuse across captures.
+The Vulkan checks verify distances, resource reuse, independent demo controls,
+contact shading, moving shadows and render target resizing. The sunlight test
+measures frame-to-frame brightness changes along a soft shadow edge using
+one jittered ray per pixel, first with no history and then with history.
 Godot 4.8 on Windows can print `OpTypeRayQueryKHR is not supported yet.`
 even when both GPU readbacks match. Check the PASS lines and exit status.
 Godot 4.8 requires a nonzero hit shader table range even for inline queries.

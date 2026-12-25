@@ -9,6 +9,19 @@ extends Node
 @export_range(0.001, 0.1) var bias := 0.012
 @export_range(1, 32) var samples := 8
 
+@export_group("Sunlight")
+## Use one shadow source per light. Disable raster shadows on this light
+## when the effect is supported, and keep them for non-RT devices.
+@export var sun: DirectionalLight3D
+@export_range(0.0, 1.0) var sun_strength := 0.62
+## Angular radius in degrees. Zero produces a hard shadow.
+@export_range(0.0, 10.0) var sun_angle := 1.5
+@export_range(0.1, 1000.0) var sun_distance := 100.0
+@export_range(1, 8) var sun_samples := 2
+@export_group("Denoising")
+@export var temporal := true
+@export_range(0.0, 0.95) var history_weight := 0.85
+
 const Effect = preload("res://addons/hardware_raytracing/ao_effect.gd")
 var _geometry: RefCounted
 var _effect: Effect
@@ -66,12 +79,20 @@ func _ready() -> void:
 	_process(0.0)
 
 func _process(_delta: float) -> void:
-	var running := active and strength > 0.0 and is_instance_valid(scene_root) and scene_root.is_inside_tree()
+	var light := Vector4.ZERO
+	if is_instance_valid(sun) and sun.is_inside_tree() and sun.is_visible_in_tree() and sun.light_energy > 0:
+		var direction := sun.global_basis.z.normalized()
+		light = Vector4(direction.x, direction.y, direction.z, clampf(sun_strength, 0, 1))
+	var running := active and (strength > 0.0 or light.w > 0.0) and is_instance_valid(scene_root) and scene_root.is_inside_tree()
+	if not running and _effect.enabled:
+		RenderingServer.call_on_render_thread(_effect.invalidate)
 	_effect.enabled = running
 	if running:
 		var frame: RefCounted = _geometry.call(&"snapshot", scene_root)
 		var params := Vector4(maxf(radius, 0.05), clampf(strength, 0, 1), maxf(0.001, bias), clampi(samples, 1, 32))
-		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params))
+		var settings := Vector4(tan(deg_to_rad(clampf(sun_angle, 0, 10))), maxf(0.1, sun_distance), clampi(sun_samples, 1, 8), 0)
+		var weight := clampf(history_weight, 0, 0.95) if temporal else -1.0
+		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params, light, settings, weight))
 
 func _exit_tree() -> void:
 	if _effect:
