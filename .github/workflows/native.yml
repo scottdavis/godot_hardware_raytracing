@@ -1,0 +1,125 @@
+name: Native plugin
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['plugin-*']
+    paths-ignore: ['docs/**', '**.md']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+            library: godot_rt.dll
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+            library: libgodot_rt.so
+          - os: macos-latest
+            platform: macos-universal
+            library: libgodot_rt.dylib
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      LIBRARY: ${{ matrix.library }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build locked release library
+        run: |
+          rustup toolchain install stable --profile minimal
+          mkdir -p native
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+            cargo +stable build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+            lipo -create target/*-apple-darwin/release/"$LIBRARY" -output "native/$LIBRARY"
+            lipo -verify_arch arm64 x86_64 "native/$LIBRARY"
+            codesign --force --sign - "native/$LIBRARY"
+          else
+            cargo +stable build --release --locked
+            cp "target/release/$LIBRARY" native/
+          fi
+      - name: Load library and resolve the Godot entry point
+        run: |
+          python3 -c 'import ctypes, os, pathlib; print(ctypes.CDLL(str(pathlib.Path("native", os.environ["LIBRARY"]).resolve())).gdext_rust_init)'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.platform }}
+          path: native/
+          if-no-files-found: error
+
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: libraries
+      - name: Package installable add-ons
+        run: |
+          mkdir dist
+          bin=addons/hardware_raytracing/bin
+          mkdir -p "$bin"
+          for platform in windows-x86_64 linux-x86_64 macos-universal all; do
+            if [[ "$platform" == all ]]; then
+              cp libraries/native-*/* "$bin/"
+            else
+              cp "libraries/native-$platform/"* "$bin/"
+            fi
+            for lib in "$bin"/*; do
+              test -s "$lib"
+              grep -F "res://$lib\"" addons/hardware_raytracing/hardware_rt.gdextension
+            done
+            archive="dist/godot-hardware-raytracing-$platform.zip"
+            zip -qr "$archive" addons/hardware_raytracing
+            unzip -tq "$archive"
+            rm "$bin"/*
+          done
+          cd dist
+          sha256sum *.zip > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-packages
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/plugin-')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-packages
+          path: dist
+      - name: Publish verified archives
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Godot Hardware Ray Tracing ${GITHUB_REF_NAME#plugin-}" \
+            --notes "Extract the **all** ZIP or one platform ZIP beside project.godot, then reopen Godot 4.8. The archives include the plugin only. Use the source archive for the caldera demo.
+
+          Hardware effects require Forward+ and renderer support for ray queries. GPU testing was performed on Windows with Vulkan. The macOS build is ad-hoc signed and not notarized. Native library checks do not guarantee ray tracing support on a particular GPU or backend.
+
+          [Demo and comparisons](https://scottdavis.github.io/godot_hardware_raytracing/) · [Installation and usage](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/README.md)" \
+            *.zip SHA256SUMS

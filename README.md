@@ -54,6 +54,23 @@ update the ray tracing scene, while the lava shader animates the emission.
 - T toggles temporal denoising. Compare grain along soft shadow edges.
 - Drag to orbit, scroll to zoom and press R to reset the camera.
 
+## Install the plugin
+
+Download the [latest plugin release](https://github.com/scottdavis/godot_hardware_raytracing/releases/latest).
+Choose the **all** ZIP for cross-platform projects, or pick Windows x86-64
+(DLL), Linux x86-64 (SO), or universal macOS (Apple silicon and Intel dylib).
+Extract beside `project.godot` with Godot closed, then reopen the project.
+For the demo, extract the source archive first and add the plugin ZIP there.
+
+CI loads each native library and checks its entry point. Hardware effects
+require a renderer and GPU with ray queries. Windows Vulkan is GPU-tested.
+Linux and macOS rendering are unverified. The macOS library is ad-hoc
+signed and has no Apple notarization.
+
+The [native workflow](https://github.com/scottdavis/godot_hardware_raytracing/actions/workflows/native.yml) builds pull requests
+and code changes on main. A maintainer can push a tag such as `plugin-0.1.0`
+to publish all four ZIPs and SHA256SUMS after every build passes.
+
 ## Build and run
 
 Use standard-precision Godot 4.8, Vulkan Forward+, a ray-query capable GPU,
@@ -74,7 +91,7 @@ godot --rendering-driver vulkan
 Windows was tested using `cargo +stable-gnu build --release --locked` with the
 stable-x86_64-pc-windows-gnu toolchain. For Linux x86-64 copy
 `target/release/libgodot_rt.so` into the same bin directory (untested).
-The native binaries are local build products. Copy the built
+For macOS, use `target/release/libgodot_rt.dylib`. Copy the built
 `addons/hardware_raytracing` directory into a project and reopen it.
 Godot registers the extension automatically. There is no editor toggle.
 

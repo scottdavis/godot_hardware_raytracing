@@ -4,4 +4,5 @@ compatibility_minimum = "4.8"
 
 [libraries]
 windows.x86_64 = "res://addons/hardware_raytracing/bin/godot_rt.dll"
+macos = "res://addons/hardware_raytracing/bin/libgodot_rt.dylib"
 linux.x86_64 = "res://addons/hardware_raytracing/bin/libgodot_rt.so"
