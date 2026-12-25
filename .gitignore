@@ -1,0 +1,5 @@
+/.godot/
+/target/
+/extension_api.json
+/build.log
+/addons/hardware_raytracing/bin/
