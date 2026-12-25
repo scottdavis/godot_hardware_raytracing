@@ -199,6 +199,7 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	uniforms[5] = _uniform(5, RenderingDevice.UNIFORM_TYPE_IMAGE, _history[3])
 	uniforms.append(_uniform(6, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, _history[1]))
 	uniforms.append(_uniform(7, RenderingDevice.UNIFORM_TYPE_IMAGE, _history[2]))
+	uniforms.append(_uniform(8, RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, _light_buffer))
 	var resolve := UniformSetCacheRD.get_cache(_resolve_shader, 0, uniforms)
 	if not resolve.is_valid() or not rd.uniform_set_is_valid(resolve):
 		return

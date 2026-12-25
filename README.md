@@ -4,6 +4,11 @@ A Rust GDExtension and Forward+ compositor effect for Godot 4.8.
 
 ## [Open the interactive lighting demo ↗](https://scottdavis.github.io/godot_hardware_raytracing/)
 
+**GI means global illumination.** The lava glows on both sides. With GI enabled,
+its orange light also reaches nearby rocks.
+
+[Watch GI off vs. on with FPS and VRAM](https://scottdavis.github.io/godot_hardware_raytracing/#bounce-film) · [See contact shadows without the glow](https://scottdavis.github.io/godot_hardware_raytracing/#contacts)
+
 Drag across the boulder to reveal the orange light bouncing off the lava.
 Switch between diffuse GI, the full lighting stack and SSAO versus ray-traced AO.
 
@@ -21,12 +26,14 @@ The overlays show FPS and Godot-reported video memory sampled every half second
 in separate uncapped runs along the same path, without video capture overhead.
 The finished video plays at 30 fps.
 
-### [Watch the lava GI film](https://scottdavis.github.io/godot_hardware_raytracing/#bounce-film)
+### [Compare global illumination off and on](https://scottdavis.github.io/godot_hardware_raytracing/#bounce-film)
 
-[![Matched frames with diffuse GI off and on](docs/flow.webp)](https://scottdavis.github.io/godot_hardware_raytracing/#bounce-film)
+[![GI off and on with measured frame rate and video memory](docs/gi-poster.jpg)](https://scottdavis.github.io/godot_hardware_raytracing/#bounce-film)
 
-This second film uses full-resolution tracing, a low sun and increased GI strength.
-The moving divider compares synchronized frames with only GI switched.
+The split-screen video holds AO and sun shadows constant. The right half traces
+eight diffuse rays per half-resolution site. GI reuses the existing lighting
+buffers, so Godot reports the same VRAM in both modes. The 7×7 GI filter
+weights samples by depth and surface orientation independently of AO.
 
 ## Explore the demo
 

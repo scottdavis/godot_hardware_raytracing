@@ -11,6 +11,13 @@ layout(set = 0, binding = 5, rgba16f) uniform restrict writeonly image2D next_hi
 layout(set = 0, binding = 6) uniform sampler2D prev_gi;
 layout(set = 0, binding = 7, rgba16f) uniform restrict writeonly image2D next_gi;
 
+layout(set=0, binding=8, std140) uniform Lighting {
+    vec4 sun;
+    vec4 settings;
+    vec4 gi;
+    mat4 projection;
+} lighting;
+
 layout(push_constant, std430) uniform PushConstants {
     mat4 prev_clip_from_current_clip;
     vec4 camera_x;
@@ -100,7 +107,10 @@ void main() {
     bool has_dy = false;
 
     // Bilateral filter only visibility and indirect GI. Never blur the underlying color.
-    int radius = stride == 2 ? 1 : 2;
+    // Sparse emissive hits need a broader footprint than contact shadows.
+    int visibility_radius = stride == 2 ? 1 : 2;
+    int radius = lighting.gi.x > 0.0 ? 3 : visibility_radius;
+    float gi_weights = 0.0;
     for (int y = -radius; y <= radius; ++y) {
         for (int x = -radius; x <= radius; ++x) {
             ivec2 q = clamp(p + ivec2(x, y), ivec2(0), size - 1);
@@ -114,19 +124,27 @@ void main() {
             float w = exp2(-0.36 * float(x * x + y * y)) * edge_w;
             vec4 raw = texelFetch(visibility, q, 0);
             float v = clamp(raw.r, 0.0, 1.0);
-            vec3 g = (any(isnan(raw.gba)) || any(isinf(raw.gba)))
-                ? vec3(0.0)
-                : clamp(raw.gba, vec3(0.0), vec3(65504.0));
+            if (lighting.gi.x > 0.0) {
+                vec3 g = (any(isnan(raw.gba)) || any(isinf(raw.gba)))
+                    ? vec3(0.0)
+                    : clamp(raw.gba, vec3(0.0), vec3(65504.0));
+                float gi_edge = exp2(-60.0 * dz / distance_z - 12.0 * dot(dn, dn));
+                float gi_w = gi_edge * exp2(-0.105 * float(x*x + y*y));
+                gi_sum += gi_w * g;
+                gi_sum_sq += gi_w * g * g;
+                gi_weights += gi_w;
+                if (gi_edge > 0.25) {
+                    gi_nbr_min = min(gi_nbr_min, g);
+                    gi_nbr_max = max(gi_nbr_max, g);
+                }
+                if (abs(x) > visibility_radius || abs(y) > visibility_radius) continue;
+            }
             sum += w * v;
             sum_sq += w * v * v;
-            gi_sum += w * g;
-            gi_sum_sq += w * g * g;
             weights += w;
             if (edge_w > 0.25) {
                 nbr_min = min(nbr_min, v);
                 nbr_max = max(nbr_max, v);
-                gi_nbr_min = min(gi_nbr_min, g);
-                gi_nbr_max = max(gi_nbr_max, g);
             }
             if (y == 0 && (x == -1 || x == 1) && q.x != p.x) {
                 min_dz_x = min(min_dz_x, dz);
@@ -146,8 +164,9 @@ void main() {
     nbr_min = min(nbr_min, spatial_ao);
     nbr_max = max(nbr_max, spatial_ao);
 
-    vec3 spatial_gi = clamp(gi_sum * inv_weights, vec3(0.0), vec3(65504.0));
-    vec3 gi_variance = max(gi_sum_sq * inv_weights - spatial_gi * spatial_gi, vec3(0.0));
+    float inv_gi = 1.0 / max(1e-6, gi_weights);
+    vec3 spatial_gi = clamp(gi_sum * inv_gi, vec3(0.0), vec3(65504.0));
+    vec3 gi_variance = max(gi_sum_sq * inv_gi - spatial_gi * spatial_gi, vec3(0.0));
     vec3 gi_sigma = sqrt(gi_variance);
     gi_nbr_min = min(gi_nbr_min, spatial_gi);
     gi_nbr_max = max(gi_nbr_max, spatial_gi);
