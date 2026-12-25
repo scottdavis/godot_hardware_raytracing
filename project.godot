@@ -2,11 +2,13 @@ config_version=5
 
 [application]
 config/name="Hardware Ray Query Lab"
-run/main_scene="res://demo.tscn"
+run/main_scene="res://ao_demo.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 
 [display]
 window/size/viewport_width=640
+window/size/window_width_override=896
+window/size/window_height_override=896
 window/size/viewport_height=640
 window/stretch/mode="canvas_items"
 
