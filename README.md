@@ -12,6 +12,16 @@ its orange light also reaches nearby rocks.
 Drag across the boulder to reveal the orange light bouncing off the lava.
 Switch between diffuse GI, the full lighting stack and SSAO versus ray-traced AO.
 
+## [Drag to compare off-screen reflections](https://scottdavis.github.io/godot_hardware_raytracing/#offscreen)
+
+[![The ball reflects on both sides. Only the right side reflects the overhead lights.](docs/offscreen-poster.jpg)](https://scottdavis.github.io/godot_hardware_raytracing/#offscreen-film)
+
+[Watch the 12-second comparison with FPS and VRAM](https://scottdavis.github.io/godot_hardware_raytracing/#offscreen-film)
+· [Download the 1080p video](https://raw.githubusercontent.com/scottdavis/godot_hardware_raytracing/main/docs/offscreen.mp4)
+
+The blue ball reflects in both views. Look below it for three cyan and amber
+strips. The lights stay above the camera frame throughout both shots.
+
 ## [Drag to compare ray-traced reflections](https://scottdavis.github.io/godot_hardware_raytracing/#reflections)
 
 [![Courtyard reflections off and on with FPS and VRAM](docs/reflections-poster.jpg)](https://scottdavis.github.io/godot_hardware_raytracing/#reflection-film)
@@ -111,7 +121,9 @@ For reflections, use the current source checkout and build it as above.
 The 0.1.1 plugin ZIP predates this feature.
 
 Press **F** to compare reflections on polished obsidian. For a clearer view,
-press **B** for the courtyard and watch the moving ball in the floor.
+press **B** for the courtyard, reset the camera with **R**, then press **O**.
+Watch the cyan and amber strips in the floor. The actual lights are above
+the camera frame. The ball stays reflected when off-screen hits are disabled.
 Reflections start enabled in both demos on supported hardware. For a custom
 camera, set these properties on its RayTracedAO node.
 
@@ -119,12 +131,27 @@ camera, set these properties on its RayTracedAO node.
 ao.reflection_strength = 0.8
 ao.reflection_distance = 24.0
 ao.reflection_max_roughness = 0.45
+ao.offscreen_reflections = true
 ```
 
 Strength defaults to zero. Each eligible pixel traces one full-resolution
 mirror ray against the scene geometry, even with half-resolution AO enabled.
-The closest hit must match visible opaque depth to supply its color. Hidden
-and off-screen hits contribute no light. Roughness reduces brightness without
+Visible hits use the lit camera image. When the closest hit is outside the
+frame or behind another surface, the plugin can use a per-instance color
+from the same geometry snapshot. Rebuild the native library and restart
+Godot to enable this path. Older builds retain visible-only reflections.
+
+The fallback adds emission to a fraction of linear albedo.
+Set `ao.offscreen_ambient` to match the room (default 0.18, zero in darkness).
+Unshaded surfaces use full albedo. It does not sample
+textures, evaluate custom shaders, or reproduce shadows on the hit.
+For textures, custom shaders or multiple surfaces without a single material override, set an
+explicit linear HDR color on the MeshInstance3D, for example
+`panel.set_meta("rt_reflection_color", Color(2.0, 0.3, 0.05))`.
+Unsupported hits without a color still block rays. Hiding a node removes
+it from the traced scene entirely.
+
+Roughness reduces brightness without
 blurring the image. The shader uses a fixed 4% reflectance at normal incidence
 because the compositor lacks metallic data. Metals can look too dim or lack
 their tint. Reflections add to existing environment and probe highlights.
@@ -256,6 +283,8 @@ godot --rendering-driver vulkan --script tests/courtyard.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/gi.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/reflections.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/reflections.gd -- --require-rt --half
+godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --half
 godot --rendering-driver vulkan --script tests/caldera.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/ao_benchmark.gd
 ```

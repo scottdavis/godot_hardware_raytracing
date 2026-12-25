@@ -13,6 +13,9 @@ var _up_shader := RID()
 var _up_pipeline := RID()
 var _sampler := RID()
 var _reflections := Vector4.ZERO
+var _material_buffer := RID()
+var _material_capacity := 0
+var _uploaded_materials := PackedFloat32Array()
 var _reflection_failed := false
 var _reflection_shaders: Array[RID] = []
 var _reflection_pipelines: Array[RID] = []
@@ -55,7 +58,9 @@ func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vecto
 func invalidate() -> void:
 	_frame = null
 	_scene = null
-	_free_history(RenderingServer.get_rendering_device())
+	var rd := RenderingServer.get_rendering_device()
+	_free_history(rd)
+	_free_materials(rd)
 
 func _free_history(rd: RenderingDevice) -> void:
 	_valid = false
@@ -88,6 +93,7 @@ func release() -> void:
 	var rd := RenderingServer.get_rendering_device()
 	if rd:
 		_free_history(rd)
+		_free_materials(rd)
 		for rid: RID in _reflection_pipelines + _reflection_shaders:
 			rd.free_rid(rid)
 		_reflection_pipelines.clear()
@@ -139,6 +145,35 @@ func _uniform(binding: int, kind: RenderingDevice.UniformType, rid: RID) -> RDUn
 		u.add_id(_sampler)
 	u.add_id(rid)
 	return u
+
+func _free_materials(rd: RenderingDevice) -> void:
+	if _material_buffer.is_valid():
+		rd.free_rid(_material_buffer)
+	_material_buffer = RID()
+	_material_capacity = 0
+	_uploaded_materials = PackedFloat32Array()
+
+# The shader indexes by TLAS instance order. The count excludes capacity padding.
+# A zero count still requires a valid descriptor for visible-only reflections.
+func _sync_materials(rd: RenderingDevice) -> int:
+	var colors := PackedFloat32Array()
+	if _frame.has_method(&"reflection_materials"):
+		colors = _frame.call(&"reflection_materials")
+	var count := colors.size() >> 2
+	if not _material_buffer.is_valid() or count > _material_capacity:
+		_free_materials(rd)
+		_material_capacity = nearest_po2(maxi(1, count))
+		_material_buffer = rd.storage_buffer_create(16 * _material_capacity)
+		if not _material_buffer.is_valid():
+			push_warning("Could not allocate reflection materials. Reflections disabled for this effect.")
+			_reflection_failed = true
+			return 0
+	if count > 0 and colors != _uploaded_materials:
+		if rd.buffer_update(_material_buffer, 0, count * 16, colors.to_byte_array()) != OK:
+			_uploaded_materials = PackedFloat32Array()
+			return 0
+		_uploaded_materials = colors
+	return count
 
 func _prepare_reflections(rd: RenderingDevice) -> bool:
 	for path: String in ["res://addons/hardware_raytracing/reflections.glsl",
@@ -239,7 +274,12 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	var scene_data := data.get_render_scene_data()
 	var projection := scene_data.get_cam_projection()
 	var trace_settings := Vector4(_gi.x, _gi.y, _gi.z, 2 if half_res else 1)
-	for v: Vector4 in [trace_settings, projection.x, projection.y, projection.z, projection.w, _reflections]:
+	var reflection_settings := _reflections
+	if _reflections.x > 0 and not _reflection_failed:
+		reflection_settings.w = _sync_materials(rd)
+	elif _material_buffer.is_valid():
+		_free_materials(rd)
+	for v: Vector4 in [trace_settings, projection.x, projection.y, projection.z, projection.w, reflection_settings]:
 		lighting.append_array(PackedFloat32Array([v.x, v.y, v.z, v.w]))
 	if rd.buffer_update(_light_buffer, 0, 128, lighting.to_byte_array()) != OK:
 		return
@@ -252,9 +292,10 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		_uniform(5, RenderingDevice.UNIFORM_TYPE_IMAGE, color),
 	]
 	var reflection_inputs: Array[RDUniform] = []
-	if _reflections.x > 0 and not _reflection_failed:
+	if _material_buffer.is_valid():
 		# Reuse the full-size lighting scratch texture once the resolve is done.
 		reflection_inputs = uniforms.duplicate()
+		reflection_inputs.append(_uniform(6, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, _material_buffer))
 		if half_res:
 			var scratch := _scratch_texture(rd, buffers, full, false)
 			if scratch.is_valid():

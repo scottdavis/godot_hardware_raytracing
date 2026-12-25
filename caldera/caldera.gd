@@ -119,6 +119,7 @@ func _place(index: int, x: float, z: float, factor: float, yaw: float) -> void:
 	var rock := MeshInstance3D.new()
 	rock.mesh = _rocks[index]
 	rock.material_override = _stone
+	rock.set_meta(&"rt_reflection_color", Color(0.025, 0.031, 0.049))
 	rock.position = Vector3(x, -factor * 0.035, z)
 	rock.rotation.y = yaw
 	rock.scale = Vector3(factor, factor * _rng.randf_range(0.86, 1.1), factor)
@@ -145,6 +146,7 @@ func _add_floater(mesh_index: int, z0: float, lateral: float, base_y: float,
 	var rock := MeshInstance3D.new()
 	rock.mesh = _rocks[mesh_index]
 	rock.material_override = _floater_stone
+	rock.set_meta(&"rt_reflection_color", Color(0.014, 0.016, 0.019))
 	rock.scale = rock_scale
 	add_child(rock)
 	var floater := Floater.new()

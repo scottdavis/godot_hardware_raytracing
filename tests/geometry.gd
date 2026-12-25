@@ -31,6 +31,33 @@ func run() -> void:
 		if not is_equal_approx(absf(point.x - 4), 2):
 			fail("Expected edited vertices in parent space")
 			return
+	first.material_override = ShaderMaterial.new()
+	first.set_meta(&"rt_reflection_color", Color(2.0, 0.4, 0.0))
+	var snapshot: RefCounted = rt.call(&"snapshot_with_materials", parent, 0.18)
+	first.set_meta(&"rt_reflection_color", Color(0.0, 0.0, 3.0))
+	var original: PackedFloat32Array = snapshot.call(&"reflection_materials")
+	var changed: RefCounted = rt.call(&"snapshot_with_materials", parent, 0.18)
+	var updated: PackedFloat32Array = changed.call(&"reflection_materials")
+	if original != PackedFloat32Array([2.0, 0.4, 0.0, 1.0]) or updated != PackedFloat32Array([0, 0, 3, 1]):
+		fail("Expected independent HDR material snapshots for the visible instance")
+		return
+	first.remove_meta(&"rt_reflection_color")
+	var unsupported: RefCounted = rt.call(&"snapshot_with_materials", parent, 0.18)
+	var fallback: PackedFloat32Array = unsupported.call(&"reflection_materials")
+	if fallback != PackedFloat32Array([0, 0, 0, 0]):
+		fail("Unsupported shader materials must not retain stale colors")
+		return
+	var multi := ArrayMesh.new()
+	for i in 2:
+		multi.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh.surface_get_arrays(0))
+		multi.surface_set_material(i, StandardMaterial3D.new())
+	first.mesh = multi
+	first.material_override = null
+	var mixed: RefCounted = rt.call(&"snapshot_with_materials", parent, 0.18)
+	if mixed.call(&"reflection_materials") != PackedFloat32Array([0, 0, 0, 0]):
+		fail("Multiple surfaces require one explicit instance color")
+		return
+	first.mesh = mesh
 	parent.hide()
 	if not rt.collect_faces(root).is_empty() or mesh.changed.get_connections().size() != before:
 		fail("Invisible subtrees should release cached geometry")

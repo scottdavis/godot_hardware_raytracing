@@ -13,9 +13,12 @@ layout(set = 0, binding = 4, std140) uniform SunParams {
 	vec4 settings;    // x = tan(angular_radius), y = max ray distance, z = ray count (1..8), w = frame seed (0 = temporal off)
 	vec4 gi;          // strength, maximum length, rays, pixel stride
 	mat4 projection;
-	vec4 reflections; // x = strength (0..1), y = max ray distance, z = max_roughness, w = unused
+	vec4 reflections; // x = strength (0..1), y = max ray distance, z = max_roughness, w = fallback instance count (0 = disabled)
 } sun_ubo;
 layout(rgba16f, set = 0, binding = 5) uniform readonly restrict image2D opaque_color;
+layout(set = 0, binding = 6, std430) readonly buffer InstanceRadiance {
+	vec4 entries[]; // rgb = linear approximate radiance, w = validity (> 0 when valid)
+} instance_radiance;
 
 layout(push_constant, std430) uniform PushConstants {
 	mat4 inverse_projection;
@@ -26,6 +29,7 @@ layout(push_constant, std430) uniform PushConstants {
 } pc;
 
 const float DIELECTRIC_F0 = 0.04;
+const float MAX_RADIANCE = 12.0;
 
 // Godot Forward+ packs roughness into normal_roughness.w using the upper half
 // (values > 0.5) as an inverted encoding alongside a 127/255 scale.
@@ -43,19 +47,19 @@ vec3 radiance_at(vec3 hit, vec3 direction, bool is_ortho, ivec2 size, out float 
 		return vec3(0.0);
 	}
 	vec3 ndc = clip.xyz / clip.w;
-	if (ndc.z <= 0.0 || ndc.z > 1.0) {
+	if (!(ndc.z > 0.0 && ndc.z <= 1.0)) {
 		return vec3(0.0);
 	}
 	if (sun_ubo.projection[1][1] > 0.0) {
 		ndc.y = -ndc.y;
 	}
 	vec2 uv = ndc.xy * 0.5 + 0.5;
-	if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
+	if (any(isnan(uv)) || any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
 		return vec3(0.0);
 	}
 	ivec2 p = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
 	float depth = texelFetch(depth_tex, p, 0).r;
-	if (depth <= 0.0) {
+	if (!(depth > 0.0)) {
 		return vec3(0.0);
 	}
 	vec4 surface = pc.inverse_projection * vec4(0.0, 0.0, depth, 1.0);
@@ -80,10 +84,10 @@ vec3 radiance_at(vec3 hit, vec3 direction, bool is_ortho, ivec2 size, out float 
 	}
 	float tolerance = max(0.015, abs(hit.z) * 0.004);
 	tolerance /= clamp(abs(dot(n, eye)), 0.25, 1.0);
-	if (abs(surface.z / surface.w - hit.z) > tolerance) {
+	if (!(abs(surface.z / surface.w - hit.z) <= tolerance)) {
 		return vec3(0.0);
 	}
-	if (dot(n, direction) >= 0.0) {
+	if (!(dot(n, direction) < 0.0)) {
 		return vec3(0.0);
 	}
 	vec3 color = imageLoad(opaque_color, p).rgb;
@@ -92,7 +96,37 @@ vec3 radiance_at(vec3 hit, vec3 direction, bool is_ortho, ivec2 size, out float 
 	}
 	vec2 edge = smoothstep(vec2(0.0), vec2(0.1), min(uv, 1.0 - uv));
 	edge_fade = edge.x * edge.y;
-	return clamp(color, vec3(0.0), vec3(12.0));
+	return clamp(color, vec3(0.0), vec3(MAX_RADIANCE));
+}
+
+// Per-TLAS-instance approximate linear radiance (rgb) and validity (w).
+// Guarded by sun_ubo.reflections.w (active instance count; 0 disables) and
+// the runtime buffer length so stale or resized buffers never read out of bounds.
+vec3 instance_fallback_radiance(int instance_id, out float validity) {
+	validity = 0.0;
+	if (instance_id < 0) {
+		return vec3(0.0);
+	}
+	float count_f = sun_ubo.reflections.w;
+	if (isnan(count_f) || isinf(count_f) || count_f <= 0.0) {
+		return vec3(0.0);
+	}
+	int buffer_len = instance_radiance.entries.length();
+	if (buffer_len <= 0) {
+		return vec3(0.0);
+	}
+	int active_count = (count_f >= float(buffer_len))
+		? buffer_len
+		: min(int(floor(count_f + 0.5)), buffer_len);
+	if (active_count <= 0 || instance_id >= active_count) {
+		return vec3(0.0);
+	}
+	vec4 entry = instance_radiance.entries[instance_id];
+	if (any(isnan(entry)) || any(isinf(entry)) || entry.w <= 0.0) {
+		return vec3(0.0);
+	}
+	validity = clamp(entry.w, 0.0, 1.0);
+	return clamp(entry.rgb, vec3(0.0), vec3(MAX_RADIANCE));
 }
 
 void main() {
@@ -203,8 +237,18 @@ void main() {
 
 	vec3 hit = view_pos + view_normal * normal_bias + view_refl * dist;
 	float edge_fade;
-	vec3 radiance = radiance_at(hit, view_refl, is_ortho, size, edge_fade);
-	if (edge_fade <= 0.0) {
+	vec3 screen_radiance = radiance_at(hit, view_refl, is_ortho, size, edge_fade);
+
+	vec3 radiance = screen_radiance * edge_fade;
+	float fallback_weight = 1.0 - edge_fade;
+	if (fallback_weight > 0.0) {
+		int instance_id = rayQueryGetIntersectionInstanceIdEXT(ray, true);
+		float fallback_valid;
+		vec3 fallback_radiance = instance_fallback_radiance(instance_id, fallback_valid);
+		radiance += fallback_radiance * (fallback_valid * fallback_weight);
+	}
+	radiance = clamp(radiance, vec3(0.0), vec3(MAX_RADIANCE));
+	if (!any(greaterThan(radiance, vec3(0.0)))) {
 		return;
 	}
 
@@ -213,6 +257,6 @@ void main() {
 	float om2 = one_minus_ndotv * one_minus_ndotv;
 	float fresnel = DIELECTRIC_F0 + (max(1.0 - roughness, DIELECTRIC_F0) - DIELECTRIC_F0) * (om2 * om2 * one_minus_ndotv);
 
-	vec3 reflected = radiance * (strength * rough_weight * fresnel * dist_fade * edge_fade);
+	vec3 reflected = radiance * (strength * rough_weight * fresnel * dist_fade);
 	imageStore(reflection, pixel, vec4(reflected, 0.0));
 }

@@ -1,7 +1,12 @@
 mod query;
-use godot::classes::{Mesh, MeshInstance3D};
+use godot::classes::{
+    BaseMaterial3D, Mesh, MeshInstance3D,
+    base_material_3d::{BlendMode, DistanceFadeMode, Feature, Flags, ShadingMode, Transparency},
+};
 use godot::prelude::*;
 use std::{cell::Cell, collections::HashMap, rc::Rc};
+
+const REFLECTION_COLOR_META: &str = "rt_reflection_color";
 
 struct HardwareRt;
 #[gdextension]
@@ -62,12 +67,108 @@ impl Drop for Snapshot {
 
 type Instance = (i64, Transform3D, PackedVector3Array);
 
+fn finite_nonneg_rgb(color: Color) -> Option<[f32; 3]> {
+    if color.r.is_finite() && color.g.is_finite() && color.b.is_finite() {
+        Some([color.r.max(0.0), color.g.max(0.0), color.b.max(0.0)])
+    } else {
+        None
+    }
+}
+
+fn srgb_to_linear_rgb(color: Color) -> Option<[f32; 3]> {
+    let [r, g, b] = finite_nonneg_rgb(color)?;
+    finite_nonneg_rgb(Color::from_rgb(r, g, b).srgb_to_linear())
+}
+
+fn is_opaque_base_material(material: &BaseMaterial3D) -> bool {
+    material.get_transparency() == Transparency::DISABLED
+        && material.get_blend_mode() == BlendMode::MIX
+        && !material.get_feature(Feature::REFRACTION)
+        && !material.get_flag(Flags::USE_SHADOW_TO_OPACITY)
+        && !material.is_proximity_fade_enabled()
+        && material.get_distance_fade() != DistanceFadeMode::PIXEL_ALPHA
+}
+
+// Main thread only. Evaluates a single linear fallback radiance + validity flag
+// for an accepted MeshInstance3D without retaining any scene objects.
+fn reflection_material(
+    instance: &MeshInstance3D,
+    mesh: &Mesh,
+    meta_key: &StringName,
+    ambient: f32,
+) -> [f32; 4] {
+    if instance.has_meta(meta_key) {
+        if let Ok(color) = instance.get_meta(meta_key).try_to::<Color>() {
+            return match finite_nonneg_rgb(color) {
+                Some([r, g, b]) => [r, g, b, 1.0],
+                None => [0.0; 4],
+            };
+        }
+    }
+    let material = if let Some(override_mat) = instance.get_material_override() {
+        override_mat
+    } else if mesh.get_surface_count() == 1 {
+        let Some(active) = instance.get_active_material(0) else {
+            return [0.0; 4];
+        };
+        active
+    } else {
+        return [0.0; 4];
+    };
+    let Ok(base) = material.try_cast::<BaseMaterial3D>() else {
+        return [0.0; 4];
+    };
+    if !is_opaque_base_material(&base) {
+        return [0.0; 4];
+    }
+    let Some([ar, ag, ab]) = srgb_to_linear_rgb(base.get_albedo()) else {
+        return [0.0; 4];
+    };
+    let albedo_scale = if base.get_shading_mode() == ShadingMode::UNSHADED {
+        1.0
+    } else {
+        ambient
+    };
+    let mut r = ar * albedo_scale;
+    let mut g = ag * albedo_scale;
+    let mut b = ab * albedo_scale;
+    if base.get_feature(Feature::EMISSION) {
+        let energy = base.get_emission_energy_multiplier();
+        if !energy.is_finite() {
+            return [0.0; 4];
+        }
+        let energy = energy.max(0.0);
+        if energy > 0.0 {
+            let Some([er, eg, eb]) = srgb_to_linear_rgb(base.get_emission()) else {
+                return [0.0; 4];
+            };
+            r += er * energy;
+            g += eg * energy;
+            b += eb * energy;
+        }
+    }
+    if r.is_finite() && g.is_finite() && b.is_finite() {
+        [r, g, b, 1.0]
+    } else {
+        [0.0; 4]
+    }
+}
+
 /// Immutable geometry handoff. No live scene nodes cross the thread boundary.
 #[derive(GodotClass)]
 #[class(base=RefCounted, no_init)]
 struct RtFrame {
     base: Base<RefCounted>,
     instances: Vec<Instance>,
+    reflection_materials: PackedFloat32Array,
+}
+
+#[godot_api]
+impl RtFrame {
+    #[func]
+    fn reflection_materials(&self) -> PackedFloat32Array {
+        self.reflection_materials.clone()
+    }
 }
 
 /// Construct, update and release exclusively on the rendering thread.
@@ -102,7 +203,15 @@ struct RtGeometry {
 }
 
 impl RtGeometry {
-    fn instances(&mut self, root: Gd<Node>) -> Vec<(i64, Transform3D, PackedVector3Array)> {
+    fn collect_instances(
+        &mut self,
+        root: Gd<Node>,
+        mut reflection_materials: Option<&mut Vec<f32>>,
+        ambient: f32,
+    ) -> Vec<Instance> {
+        let meta_key = reflection_materials
+            .as_ref()
+            .map(|_| StringName::from(REFLECTION_COLOR_META));
         let mut instances = Vec::new();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
@@ -121,18 +230,29 @@ impl RtGeometry {
                 continue;
             }
             let id = mesh.instance_id().to_i64();
-            let faces = self
-                .meshes
-                .entry(id)
-                .or_insert_with(|| Snapshot::new(mesh))
-                .read();
+            let entry = self.meshes.entry(id).or_insert_with(|| Snapshot::new(mesh));
+            let faces = entry.read();
             if !faces.is_empty() {
+                if let (Some(materials), Some(meta_key)) =
+                    (reflection_materials.as_deref_mut(), meta_key.as_ref())
+                {
+                    materials.extend_from_slice(&reflection_material(
+                        &instance,
+                        &entry.mesh,
+                        meta_key,
+                        ambient,
+                    ));
+                }
                 instances.push((id, world, faces));
             }
         }
         self.meshes
             .retain(|_, entry| std::mem::take(&mut entry.seen));
         instances
+    }
+
+    fn instances(&mut self, root: Gd<Node>) -> Vec<Instance> {
+        self.collect_instances(root, None, 0.0)
     }
 }
 
@@ -141,7 +261,23 @@ impl RtGeometry {
     #[func]
     fn snapshot(&mut self, root: Gd<Node>) -> Gd<RtFrame> {
         let instances = self.instances(root);
-        Gd::from_init_fn(|base| RtFrame { base, instances })
+        Gd::from_init_fn(|base| RtFrame {
+            base,
+            instances,
+            reflection_materials: PackedFloat32Array::new(),
+        })
+    }
+
+    #[func]
+    fn snapshot_with_materials(&mut self, root: Gd<Node>, ambient: f32) -> Gd<RtFrame> {
+        let mut materials = Vec::new();
+        let instances = self.collect_instances(root, Some(&mut materials), ambient.clamp(0.0, 1.0));
+        let reflection_materials = PackedFloat32Array::from(materials.as_slice());
+        Gd::from_init_fn(|base| RtFrame {
+            base,
+            instances,
+            reflection_materials,
+        })
     }
 
     #[func]

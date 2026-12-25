@@ -46,6 +46,43 @@ func run() -> void:
 	if effect.get("reflection_strength") != 1.0:
 		fail("Expected a reflective courtyard floor")
 		return
+	var rig := demo.find_child("OverheadLights", true, false) as Node3D
+	if not rig or rig.get_child_count() != 3:
+		fail("Missing overhead reflection targets")
+		return
+	for child in rig.get_children():
+		var strip := child as MeshInstance3D
+		for corner in 8:
+			var point := strip.to_global(strip.get_aabb().get_endpoint(corner))
+			if camera.is_position_behind(point) or camera.unproject_position(point).y >= 0:
+				fail("Expected the overhead lights above the camera frame")
+				return
+	# Freeze stochastic samples while comparing the two versions of the floor.
+	await press(KEY_T)
+	var with_strips := await capture_floor()
+	await press(KEY_O)
+	var without_strips := await capture_floor()
+	await press(KEY_T)
+	var cyan := 0
+	var amber := 0
+	for y in range(with_strips.get_height() / 2, with_strips.get_height(), 2):
+		for x in range(0, with_strips.get_width(), 2):
+			var delta := with_strips.get_pixel(x, y) - without_strips.get_pixel(x, y)
+			if delta.b > 0.08 and delta.b > delta.r + 0.05:
+				cyan += 1
+			if delta.r > 0.08 and delta.r > delta.b + 0.05:
+				amber += 1
+	print("Reflected cyan and amber samples ", [cyan, amber])
+	if cyan < 10 or amber < 10:
+		fail("Overhead strips did not reflect in the courtyard floor")
+		return
+	if effect.get("offscreen_reflections") or effect.get("reflection_strength") != 1.0:
+		fail("O should only disable off-screen hits")
+		return
+	await press(KEY_O)
+	if not effect.get("offscreen_reflections"):
+		fail("O did not restore off-screen hits")
+		return
 	await press(KEY_F)
 	if effect.get("reflection_strength") != 0.0:
 		fail("Could not disable courtyard reflections")
@@ -87,6 +124,11 @@ func run() -> void:
 		return
 	print("PASS courtyard sunlight, temporal, AO and slider controls")
 	quit()
+
+func capture_floor() -> Image:
+	for i in 6:
+		await RenderingServer.frame_post_draw
+	return root.get_texture().get_image()
 
 func fail(message: String) -> void:
 	push_error(message)

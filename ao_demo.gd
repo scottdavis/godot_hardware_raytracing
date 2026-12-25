@@ -56,6 +56,7 @@ var _reflection_strength: float = DEFAULT_REFLECTION_STRENGTH
 var _reflection_distance: float = DEFAULT_REFLECTION_DISTANCE
 var _reflection_max_roughness: float = DEFAULT_REFLECTION_MAX_ROUGHNESS
 var _reflection_button: Button = null
+var _offscreen_button: Button
 var _temporal_enabled: bool = true
 
 var _motion_paused: bool = false
@@ -117,6 +118,7 @@ func _ready() -> void:
 	else:
 		_create_materials()
 		_build_scene()
+		_build_overhead_strips()
 	_update_camera_transform()
 	_setup_ray_traced_ao()
 	if _caldera and not _ao_supported:
@@ -174,6 +176,22 @@ func _build_scene() -> void:
 	_build_central_dais_and_sculptures()
 	_build_right_fin_screen()
 	_build_moving_elements()
+
+
+# Above the initial camera frustum. Their reflections stay on the near floor.
+func _build_overhead_strips() -> void:
+	var rig := Node3D.new()
+	rig.name = "OverheadLights"
+	_scene_root.add_child(rig)
+	rig.rotation.y = DEFAULT_ORBIT_YAW
+	rig.position = Vector3(0, 5.55, -0.35)
+	for i in 3:
+		var mat := _make_material(Color.BLACK, 0.9, 0.0)
+		mat.emission_enabled = true
+		mat.emission = Color(0.18, 0.84, 1.0) if i != 1 else Color(1.0, 0.46, 0.12)
+		mat.emission_energy_multiplier = 10.0
+		_add_box(rig, "Strip%d" % i, Vector3(3.2, 0.12, 0.32),
+			Vector3(-2.55, 0, -5.6 - i * 0.65), mat)
 
 
 func _build_courtyard_floor() -> void:
@@ -556,6 +574,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif key_event.keycode == KEY_G:
 				_toggle_gi()
 				get_viewport().set_input_as_handled()
+			elif key_event.keycode == KEY_O:
+				_toggle_offscreen()
+				get_viewport().set_input_as_handled()
 			elif key_event.keycode == KEY_F:
 				_toggle_reflections()
 				get_viewport().set_input_as_handled()
@@ -621,6 +642,12 @@ func _toggle_gi() -> void:
 	_gi_enabled = not _gi_enabled
 	_ao.set("gi_strength", (1.3 if _caldera else 0.6) if _gi_enabled else 0.0)
 	_sync_hud_state()
+
+
+func _toggle_offscreen() -> void:
+	if _offscreen_button and not _offscreen_button.disabled:
+		_ao.set("offscreen_reflections", not bool(_ao.get("offscreen_reflections")))
+		_sync_hud_state()
 
 
 func _toggle_reflections() -> void:
@@ -821,6 +848,10 @@ func _build_hud() -> void:
 	_reflection_button = refl_row[1] as Button
 	_reflection_button.tooltip_text = "Toggle ray-traced reflections on smooth surfaces (F). Watch the obsidian or the courtyard floor."
 	_reflection_button.pressed.connect(_toggle_reflections)
+	var offscreen_row := _add_toggle_header(vbox, "Off-screen hits (O)", "ON")
+	_offscreen_button = offscreen_row[1] as Button
+	_offscreen_button.tooltip_text = "Switch to the courtyard (B) and look for the overhead lights reflected in the floor."
+	_offscreen_button.pressed.connect(_toggle_offscreen)
 
 	# Temporal Denoising toggle (T).
 	var temp_row: Array[Control] = _add_toggle_header(vbox, "Temporal Denoise (T)", "ON")
@@ -1035,6 +1066,13 @@ func _sync_hud_state() -> void:
 		_gi_button.text = ("ON" if _gi_enabled else "OFF") if _ao_supported else "N/A"
 		var tint := Color(0.65, 0.34, 0.18) if _gi_enabled and _ao_supported else Color(0.26, 0.29, 0.34)
 		_style_pill_button(_gi_button, tint, Color.WHITE)
+
+	if _offscreen_button:
+		var available := _ao_supported and ClassDB.class_has_method(&"RtGeometry", &"snapshot_with_materials")
+		_offscreen_button.disabled = not available or not _reflection_enabled
+		var enabled := available and _reflection_enabled and bool(_ao.get("offscreen_reflections"))
+		_offscreen_button.text = ("ON" if enabled else "OFF") if available else "N/A"
+		_style_pill_button(_offscreen_button, Color(0.46, 0.34, 0.64) if enabled else Color(0.26, 0.29, 0.34), Color.WHITE)
 
 	if _reflection_button != null:
 		if not _ao_supported:

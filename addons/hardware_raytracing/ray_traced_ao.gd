@@ -26,15 +26,21 @@ extends Node
 @export_range(0.1, 100.0) var gi_distance := 6.0
 @export_range(1, 16) var gi_samples := 3
 @export_group("Reflections")
-## One mirror ray per smooth pixel. Only visible opaque hits supply color.
+## One mirror ray per smooth pixel.
 @export_range(0.0, 1.0) var reflection_strength := 0.0
 @export_range(0.1, 100.0) var reflection_distance := 24.0
 @export_range(0.01, 1.0) var reflection_max_roughness := 0.45
+## Use approximate material color for hits outside the camera or hidden by geometry.
+## For textured meshes, set rt_reflection_color metadata to a linear HDR Color.
+@export var offscreen_reflections := true
+## Fraction of linear albedo reflected by shaded off-screen surfaces. Set to zero in darkness.
+@export_range(0.0, 1.0) var offscreen_ambient := 0.18
 @export_group("Denoising")
 @export var temporal := true
 @export_range(0.0, 0.95) var history_weight := 0.85
 
 const Effect = preload("res://addons/hardware_raytracing/ao_effect.gd")
+var _warned_materials := false
 var _geometry: RefCounted
 var _effect: Effect
 var _camera: Camera3D
@@ -101,7 +107,15 @@ func _process(_delta: float) -> void:
 		RenderingServer.call_on_render_thread(_effect.invalidate)
 	_effect.enabled = running
 	if running:
-		var frame: RefCounted = _geometry.call(&"snapshot", scene_root)
+		var frame: RefCounted
+		if offscreen_reflections and reflection_strength > 0.0:
+			if _geometry.has_method(&"snapshot_with_materials"):
+				frame = _geometry.call(&"snapshot_with_materials", scene_root, offscreen_ambient)
+			elif not _warned_materials:
+				push_warning("Off-screen reflections require the updated native library. Rebuild and restart Godot.")
+				_warned_materials = true
+		if not frame:
+			frame = _geometry.call(&"snapshot", scene_root)
 		var params := Vector4(maxf(radius, 0.05), clampf(strength, 0, 1), maxf(0.001, bias), clampi(samples, 1, 32))
 		var settings := Vector4(tan(deg_to_rad(clampf(sun_angle, 0, 10))), maxf(0.1, sun_distance), clampi(sun_samples, 1, 8), 0)
 		var weight := clampf(history_weight, 0, 0.95) if temporal else -1.0

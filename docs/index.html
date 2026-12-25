@@ -38,7 +38,7 @@ footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;
 @media(max-width:550px){nav strong{width:100%}button{padding:7px 10px;font-size:13px}main{margin-top:15px}i:before{width:28px;line-height:28px}}
 </style>
 <main>
-<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="#reflections">Reflections ↓</a> &nbsp; <a href="#bounce-film">GI video ↓</a> &nbsp; <a href="#contacts">AO slider ↓</a> &nbsp; <a href="#film">AO video ↓</a> &nbsp; <a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></nav>
+<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="#offscreen">Off-screen ↓</a> &nbsp; <a href="#reflections">Reflections ↓</a> &nbsp; <a href="#bounce-film">GI video ↓</a> &nbsp; <a href="#contacts">AO slider ↓</a> &nbsp; <a href="#film">AO video ↓</a> &nbsp; <a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></nav>
 <h1 style="margin-top:24px">Obsidian Caldera</h1>
 <p><strong>GI means global illumination.</strong> The lava glows in both views. With GI on, its orange light also reaches the underside of the boulder.</p>
 <header><section aria-label="Comparison">
@@ -49,6 +49,19 @@ footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;
 <span>GI off</span><span>GI on</span><i></i>
 </figure>
 <footer><p id="note"></p><b>Drag or use ← →</b></footer>
+<h2 id="offscreen">Reflections beyond the camera</h2>
+<p>Drag across the floor or use the arrow keys. The blue ball reflects on both sides. Only the right side shows the cyan and amber lights above the camera frame. Watch the ball block part of their reflection as it rolls past.</p>
+<figure id="offscreen-slider" role="slider" tabindex="0" aria-label="Off-screen reflections disabled on the left and enabled on the right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+<img src="offscreen-off.jpg" alt=""><img src="offscreen-on.jpg" alt="">
+<span>Off-screen hits off</span><span>Off-screen hits on</span><i></i>
+</figure>
+<h3 id="offscreen-film">Off-screen reflections in motion</h3>
+<video controls loop muted playsinline preload="none" poster="offscreen-poster.jpg" src="offscreen.mp4" aria-label="Courtyard with off-screen reflections off and on, FPS and VRAM"></video>
+<a href="offscreen.mp4" download>Download the 1080p comparison</a>
+<details><summary>How we captured the off-screen lights</summary>
+<p>We repositioned the overhead strips for two close-ups, hid the front curbs, darkened the floor, brightened the ball and disabled sky reflections in both views. The camera and motion match. Only off-screen hits change. A hardware ray finds the closest object. If the camera cannot see it, the plugin estimates its color from the material.</p>
+<p>Godot 4.8 rendered at 2560 × 1440 internally on an RTX 4080 SUPER with Vulkan. Each panel uses the center crop of a 1920 × 1080 frame. The overlays show Godot video memory and uncapped frame rates measured every half second on separate runs along the same path. Playback is 30 fps. Run-to-run variation can exceed the cost of this feature.</p>
+</details>
 <h2 id="reflections">Ray-traced reflections</h2>
 <p>Drag across the blue ball or use the arrow keys. Watch the gold band appear in the polished floor. The contact shadow stays visible on both sides.</p>
 <figure id="reflection-slider" role="slider" tabindex="0" aria-label="Left side without reflections, right side with ray-traced reflections" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
@@ -60,7 +73,7 @@ footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;
 <a href="reflections.mp4" download>Download the 1080p comparison</a>
 <p>On an RTX 4080 SUPER, the two shots averaged 700 FPS with reflections off and 633 FPS with reflections on. Godot reported 238.1 MiB of video memory in both runs. This excludes other applications.</p>
 <details><summary>How we captured the courtyard</summary>
-<p>Both views use the same camera path, lighting and animation. We darkened the floor, brightened the blue ball, hid the front curbs and disabled sky reflections in both views. Only ray-traced reflections change. The rays use visible scene color, so objects outside the frame cannot supply reflected color.</p>
+<p>Both views use the same camera path, lighting and animation. We darkened the floor, brightened the blue ball, hid the front curbs and disabled sky reflections in both views. Only ray-traced reflections change. This recording predates off-screen material colors. In the current source build, press B for the courtyard and O to compare reflections of lights above the camera frame.</p>
 <p>Godot 4.8 rendered at 2560 × 1440 internally with Vulkan. Each half shows the center crop of a 1920 × 1080 frame. We measured FPS and VRAM every half second during separate uncapped runs without recording, then overlaid the readings on the matching 30 fps footage.</p></details>
 <h2 id="film">SSAO vs. ray-traced AO</h2>
 <p>Ambient occlusion (AO) darkens tight spaces where less light reaches the surface. Godot screen-space ambient occlusion (SSAO) is on the left. Ray-traced AO is on the right. The glow can obscure the difference, so <a href="#contacts">compare the rocks without lava glow</a>.</p>
@@ -129,6 +142,7 @@ function initSlider(scene) {
 const setCut = initSlider(scene);
 initSlider(document.querySelector('#shadow-slider'));
 initSlider(document.querySelector('#reflection-slider'));
+initSlider(document.querySelector('#offscreen-slider'));
 function select(index) {
   const mode = modes[index];
   buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
