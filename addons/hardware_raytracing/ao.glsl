@@ -5,13 +5,16 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform accelerationStructureEXT scene_tlas;
-layout(r16f, set = 0, binding = 1) uniform restrict image2D visibility;
+layout(rgba16f, set = 0, binding = 1) uniform restrict image2D visibility;
 layout(set = 0, binding = 2) uniform sampler2D depth_tex;
 layout(set = 0, binding = 3) uniform sampler2D normal_roughness_tex;
 layout(set = 0, binding = 4, std140) uniform SunParams {
 	vec4 sun;      // xyz = normalized world direction toward sun, w = strength (0 = disabled)
 	vec4 settings; // x = tan(angular_radius), y = max ray distance, z = ray count (1..8), w = frame seed (0 = temporal off)
+	vec4 gi; // strength, maximum length, rays, reserved
+	mat4 projection;
 } sun_ubo;
+layout(rgba16f, set = 0, binding = 5) uniform readonly restrict image2D opaque_color;
 
 layout(push_constant, std430) uniform PushConstants {
 	mat4 inverse_projection;
@@ -57,6 +60,26 @@ void build_onb(vec3 n, out vec3 t, out vec3 b) {
 	b = vec3(c, s + n.y * n.y * a, -n.y);
 }
 
+// The TLAS determines the closest surface. Only fetch radiance if that
+// surface is also visible to the camera, never from a foreground occluder.
+vec3 radiance_at(vec3 hit, vec3 direction, ivec2 size) {
+	vec4 clip = sun_ubo.projection * vec4(hit, 1.0);
+	if (clip.w <= 0.0) return vec3(0.0);
+	vec3 ndc = clip.xyz / clip.w;
+	if (sun_ubo.projection[1][1] > 0.0) ndc.y = -ndc.y;
+	vec2 uv = ndc.xy * 0.5 + 0.5;
+	if (any(lessThan(uv, vec2(0))) || any(greaterThanEqual(uv, vec2(1)))) return vec3(0);
+	ivec2 p = ivec2(uv * vec2(size));
+	float depth = texelFetch(depth_tex, p, 0).r;
+	if (depth <= 0.0) return vec3(0);
+	vec4 surface = pc.inverse_projection * vec4(0,0,depth,1);
+	float tolerance = max(0.015, abs(hit.z) * 0.004);
+	if (abs(surface.z / surface.w - hit.z) > tolerance) return vec3(0);
+	vec3 n = texelFetch(normal_roughness_tex, p, 0).xyz * 2.0 - 1.0;
+	if (dot(n, direction) >= 0.0) return vec3(0);
+	return clamp(imageLoad(opaque_color, p).rgb, vec3(0), vec3(12));
+}
+
 void main() {
 	ivec2 size = imageSize(visibility);
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
@@ -64,7 +87,7 @@ void main() {
 		return;
 	}
 
-	imageStore(visibility, pixel, vec4(1.0));
+	imageStore(visibility, pixel, vec4(1.0, 0.0, 0.0, 0.0));
 	float depth = texelFetch(depth_tex, pixel, 0).r;
 	if (depth <= 0.0) {
 		return;
@@ -84,7 +107,8 @@ void main() {
 	float t_min = max(bias * 0.1, 1e-4);
 	bool do_ao = (radius > t_min && strength > 0.0 && sample_count > 0);
 	bool do_sun = (sun_strength > 0.0 && sun_max_dist > t_min && sun_sample_count > 0 && sun_dir_len2 > 1e-6);
-	if (!do_ao && !do_sun) {
+	bool do_gi = sun_ubo.gi.x > 0.0 && sun_ubo.gi.y > t_min;
+	if (!do_ao && !do_sun && !do_gi) {
 		return;
 	}
 
@@ -199,5 +223,29 @@ void main() {
 		}
 	}
 
-	imageStore(visibility, pixel, vec4(ao * sun_vis));
+	vec3 indirect = vec3(0);
+	if (do_gi) {
+		vec3 t, b;
+		build_onb(world_normal, t, b);
+		vec2 jitter = jitter_2d(uvec2(pixel) ^ uvec2(1237, 6971), frame_seed, 0u);
+		int count = clamp(int(sun_ubo.gi.z), 1, 16);
+		vec3 offset = world_normal * bias;
+		for (int i = 0; i < count; ++i) {
+			float u = (float(i) + jitter.x) / float(count);
+			float phi = TWO_PI * fract(jitter.y + float(i) * GOLDEN_RATIO_CONJUGATE);
+			vec3 dir = sqrt(u) * (cos(phi)*t + sin(phi)*b) + sqrt(1.0-u)*world_normal;
+			rayQueryEXT bounce;
+			rayQueryInitializeEXT(bounce, scene_tlas, gl_RayFlagsOpaqueEXT, 0xffu,
+				world_pos + offset, t_min, dir, sun_ubo.gi.y);
+			while (rayQueryProceedEXT(bounce)) {}
+			if (rayQueryGetIntersectionTypeEXT(bounce, true) == gl_RayQueryCommittedIntersectionNoneEXT) continue;
+			float dist = rayQueryGetIntersectionTEXT(bounce, true);
+			vec3 view_dir = transpose(cam_basis) * dir;
+			vec3 hit = view_pos + transpose(cam_basis) * offset + view_dir * dist;
+			indirect += radiance_at(hit, view_dir, size) * (1.0 - smoothstep(0.8, 1.0, dist / sun_ubo.gi.y));
+		}
+		// Cosine-weighted sampling cancels the Lambertian cosine / pi.
+		indirect *= sun_ubo.gi.x / float(count);
+	}
+	imageStore(visibility, pixel, vec4(ao * sun_vis, indirect));
 }

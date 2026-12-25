@@ -2,12 +2,14 @@
 #version 450
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(set = 0, binding = 0) uniform sampler2D visibility;
+layout(set = 0, binding = 0) uniform sampler2D visibility; // .r visibility, .gba indirect linear RGB (strength-scaled)
 layout(set = 0, binding = 1, rgba16f) uniform restrict image2D color_image;
 layout(set = 0, binding = 2) uniform sampler2D depth_tex;
 layout(set = 0, binding = 3) uniform sampler2D normals;
 layout(set = 0, binding = 4) uniform sampler2D prev_history;
 layout(set = 0, binding = 5, rgba16f) uniform restrict writeonly image2D next_history;
+layout(set = 0, binding = 6) uniform sampler2D prev_gi;
+layout(set = 0, binding = 7, rgba16f) uniform restrict writeonly image2D next_gi;
 
 layout(push_constant, std430) uniform PushConstants {
     mat4 prev_clip_from_current_clip;
@@ -59,6 +61,7 @@ void main() {
     float depth = texelFetch(depth_tex, p, 0).r;
     if (depth <= 0.0) {
         imageStore(next_history, p, vec4(1.0, 0.0, 0.0, 0.0));
+        imageStore(next_gi, p, vec4(0.0));
         return;
     }
 
@@ -85,12 +88,16 @@ void main() {
     float weights = 0.0;
     float nbr_min = 1.0;
     float nbr_max = 0.0;
+    vec3 gi_sum = vec3(0.0);
+    vec3 gi_sum_sq = vec3(0.0);
+    vec3 gi_nbr_min = vec3(65504.0);
+    vec3 gi_nbr_max = vec3(0.0);
     float min_dz_x = distance_z;
     float min_dz_y = distance_z;
     bool has_dx = false;
     bool has_dy = false;
 
-    // Bilateral filter only visibility. Never blur the underlying color.
+    // Bilateral filter only visibility and indirect GI. Never blur the underlying color.
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
             ivec2 q = clamp(p + ivec2(x, y), ivec2(0), size - 1);
@@ -102,13 +109,21 @@ void main() {
             float dz = abs(view_depth(z, coeff) - distance_z);
             float edge_w = exp2(-64.0 * dz / distance_z - 48.0 * dot(dn, dn));
             float w = exp2(-0.36 * float(x * x + y * y)) * edge_w;
-            float v = clamp(texelFetch(visibility, q, 0).r, 0.0, 1.0);
+            vec4 raw = texelFetch(visibility, q, 0);
+            float v = clamp(raw.r, 0.0, 1.0);
+            vec3 g = (any(isnan(raw.gba)) || any(isinf(raw.gba)))
+                ? vec3(0.0)
+                : clamp(raw.gba, vec3(0.0), vec3(65504.0));
             sum += w * v;
             sum_sq += w * v * v;
+            gi_sum += w * g;
+            gi_sum_sq += w * g * g;
             weights += w;
             if (edge_w > 0.25) {
                 nbr_min = min(nbr_min, v);
                 nbr_max = max(nbr_max, v);
+                gi_nbr_min = min(gi_nbr_min, g);
+                gi_nbr_max = max(gi_nbr_max, g);
             }
             if (y == 0 && (x == -1 || x == 1) && q.x != p.x) {
                 min_dz_x = min(min_dz_x, dz);
@@ -128,7 +143,14 @@ void main() {
     nbr_min = min(nbr_min, spatial_ao);
     nbr_max = max(nbr_max, spatial_ao);
 
+    vec3 spatial_gi = clamp(gi_sum * inv_weights, vec3(0.0), vec3(65504.0));
+    vec3 gi_variance = max(gi_sum_sq * inv_weights - spatial_gi * spatial_gi, vec3(0.0));
+    vec3 gi_sigma = sqrt(gi_variance);
+    gi_nbr_min = min(gi_nbr_min, spatial_gi);
+    gi_nbr_max = max(gi_nbr_max, spatial_gi);
+
     float resolved_ao = spatial_ao;
+    vec3 resolved_gi = spatial_gi;
     float max_weight = (pc.settings.x > 0.0) ? min(pc.settings.x, 0.95) : 0.0;
     if (max_weight > 0.0 && valid_normal) {
         vec2 uv = (vec2(p) + 0.5) / vec2(size);
@@ -149,6 +171,8 @@ void main() {
                 vec2 f = fract(position);
                 float total = 0.0;
                 float history = 0.0;
+                float gi_total = 0.0;
+                vec3 gi_history = vec3(0.0);
                 for (int i = 0; i < 4; ++i) {
                     ivec2 offset = ivec2(i & 1, i >> 1);
                     ivec2 q = base + offset;
@@ -161,6 +185,13 @@ void main() {
                     w *= smoothstep(0.90, 0.97, dot(world_n, oct_decode(hist.ba)));
                     history += hist.r * w;
                     total += w;
+                    if (w > 0.0) {
+                        vec3 prev_g = texelFetch(prev_gi, q, 0).rgb;
+                        if (!any(isnan(prev_g)) && !any(isinf(prev_g))) {
+                            gi_history += clamp(prev_g, vec3(0.0), vec3(65504.0)) * w;
+                            gi_total += w;
+                        }
+                    }
                 }
                 if (total > 1e-5) {
                     float prev_vis = history / total;
@@ -170,11 +201,35 @@ void main() {
                     float blend = max_weight * total * exp(-4.0 * abs(prev_vis - safe_vis));
                     resolved_ao = mix(spatial_ao, safe_vis, blend);
                 }
+                if (gi_total > 1e-5) {
+                    vec3 prev_gi_rgb = gi_history / gi_total;
+                    vec3 gi_lo = max(gi_nbr_min, spatial_gi - 1.5 * gi_sigma);
+                    vec3 gi_hi = min(gi_nbr_max, spatial_gi + 1.5 * gi_sigma);
+                    vec3 safe_gi = clamp(prev_gi_rgb, gi_lo, gi_hi);
+                    float gi_excess = length(prev_gi_rgb - safe_gi) / max(length(spatial_gi), 0.1);
+                    float gi_blend = clamp(max_weight * gi_total * exp(-4.0 * gi_excess), 0.0, 0.95);
+                    resolved_gi = mix(spatial_gi, safe_gi, gi_blend);
+                }
             }
         }
     }
 
     imageStore(next_history, p, vec4(resolved_ao, distance_z, oct_n));
+    imageStore(next_gi, p, vec4(resolved_gi, 0.0));
     vec4 color = imageLoad(color_image, p);
-    imageStore(color_image, p, vec4(color.rgb * resolved_ao, color.a));
+    vec3 composed = color.rgb * resolved_ao;
+    if (any(greaterThan(resolved_gi, vec3(0.0)))) {
+        // Approximate receiver diffuse reflectance from post-opaque linear color,
+        // preserving chromaticity with a bounded nonzero floor for dark/shadowed surfaces.
+        vec3 c = max(color.rgb, vec3(0.0));
+        float peak = max(c.r, max(c.g, c.b));
+        vec3 reflectance = vec3(0.15);
+        if (peak > 1e-4 && !any(isnan(c)) && !any(isinf(c))) {
+            float refl_scale = clamp(peak / (peak + 0.5), 0.15, 0.85);
+            vec3 tint = mix(vec3(1.0), c / peak, smoothstep(0.0, 0.15, peak));
+            reflectance = clamp(tint * refl_scale, vec3(0.04), vec3(0.85));
+        }
+        composed += resolved_gi * reflectance;
+    }
+    imageStore(color_image, p, vec4(composed, color.a));
 }

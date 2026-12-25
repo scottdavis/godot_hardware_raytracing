@@ -9,6 +9,7 @@ var _pipeline := RID()
 var _resolve_shader := RID()
 var _resolve_pipeline := RID()
 var _sampler := RID()
+var _gi := Vector4.ZERO
 var _sun := Vector4.ZERO
 var _settings := Vector4.ZERO
 var _light_buffer := RID()
@@ -30,10 +31,13 @@ func _init() -> void:
 	access_resolved_color = true
 	access_resolved_depth = true
 
-func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, weight: float, stamp: int) -> void:
+func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, gi: Vector4, weight: float, stamp: int) -> void:
 	_stamp = stamp
 	if (_params.y > 0) != (params.y > 0) or (_sun.w > 0) != (light.w > 0) or (_weight > 0) != (weight > 0):
 		_valid = false
+	if _gi != gi:
+		_valid = false
+	_gi = gi
 	_sun = light
 	_settings = settings
 	_weight = weight
@@ -53,7 +57,7 @@ func _free_history(rd: RenderingDevice) -> void:
 	_history.clear()
 
 func _ensure_history(rd: RenderingDevice, size: Vector2i) -> bool:
-	if _history.size() == 2 and size == _size:
+	if _history.size() == 4 and size == _size:
 		return true
 	_free_history(rd)
 	_size = size
@@ -62,7 +66,7 @@ func _ensure_history(rd: RenderingDevice, size: Vector2i) -> bool:
 	format.height = size.y
 	format.format = RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
 	format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
-	for i in 2:
+	for i in 4:
 		var texture := rd.texture_create(format, RDTextureView.new())
 		if not rd.texture_is_valid(texture):
 			_free_history(rd)
@@ -110,7 +114,7 @@ func _prepare(rd: RenderingDevice) -> bool:
 	if not _resolve_pipeline.is_valid():
 		return false
 	_sampler = rd.sampler_create(RDSamplerState.new())
-	_light_buffer = rd.uniform_buffer_create(32)
+	_light_buffer = rd.uniform_buffer_create(112)
 	return _pipeline.is_valid() and _sampler.is_valid() and _light_buffer.is_valid()
 
 func _uniform(binding: int, kind: RenderingDevice.UniformType, rid: RID) -> RDUniform:
@@ -152,7 +156,7 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	var size := buffers.get_internal_size()
 	if not buffers.has_texture(&"hardware_rt", &"visibility"):
 		var usage := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
-		buffers.create_texture(&"hardware_rt", &"visibility", RenderingDevice.DATA_FORMAT_R16_SFLOAT,
+		buffers.create_texture(&"hardware_rt", &"visibility", RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 			usage, RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
 	var visibility := buffers.get_texture(&"hardware_rt", &"visibility")
 	if not rd.texture_is_valid(visibility) or rd.texture_get_format(visibility).texture_type != RenderingDevice.TEXTURE_TYPE_2D:
@@ -162,7 +166,11 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	var seed := _sequence if _weight >= 0 else 0
 	var lighting := PackedFloat32Array([_sun.x, _sun.y, _sun.z, _sun.w,
 		_settings.x, _settings.y, _settings.z, seed])
-	if rd.buffer_update(_light_buffer, 0, 32, lighting.to_byte_array()) != OK:
+	var scene_data := data.get_render_scene_data()
+	var projection := scene_data.get_cam_projection()
+	for v: Vector4 in [_gi, projection.x, projection.y, projection.z, projection.w]:
+		lighting.append_array(PackedFloat32Array([v.x, v.y, v.z, v.w]))
+	if rd.buffer_update(_light_buffer, 0, 112, lighting.to_byte_array()) != OK:
 		return
 	var uniforms: Array[RDUniform] = [
 		_uniform(0, RenderingDevice.UNIFORM_TYPE_ACCELERATION_STRUCTURE, tlas),
@@ -170,6 +178,7 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		_uniform(2, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, depth),
 		_uniform(3, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, normals),
 		_uniform(4, RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, _light_buffer),
+		_uniform(5, RenderingDevice.UNIFORM_TYPE_IMAGE, color),
 	]
 	var bindings := UniformSetCacheRD.get_cache(_shader, 0, uniforms)
 	if not bindings.is_valid() or not rd.uniform_set_is_valid(bindings):
@@ -177,12 +186,13 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	uniforms[0] = _uniform(0, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, visibility)
 	uniforms[1] = _uniform(1, RenderingDevice.UNIFORM_TYPE_IMAGE, color)
 	uniforms[4] = _uniform(4, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, _history[0])
-	uniforms.append(_uniform(5, RenderingDevice.UNIFORM_TYPE_IMAGE, _history[1]))
+	# Reversing all four swaps both pairs: visibility at the ends, GI inside.
+	uniforms[5] = _uniform(5, RenderingDevice.UNIFORM_TYPE_IMAGE, _history[3])
+	uniforms.append(_uniform(6, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, _history[1]))
+	uniforms.append(_uniform(7, RenderingDevice.UNIFORM_TYPE_IMAGE, _history[2]))
 	var resolve := UniformSetCacheRD.get_cache(_resolve_shader, 0, uniforms)
 	if not resolve.is_valid() or not rd.uniform_set_is_valid(resolve):
 		return
-	var scene_data := data.get_render_scene_data()
-	var projection := scene_data.get_cam_projection()
 	var inv := projection.inverse()
 	var cam := scene_data.get_cam_transform()
 	var values := PackedFloat32Array()
