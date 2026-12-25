@@ -45,6 +45,8 @@ var _sun_enabled: bool = true
 var _sun_strength: float = DEFAULT_SUN_STRENGTH
 var _sun_angle: float = DEFAULT_SUN_ANGLE
 var _sun_samples: int = DEFAULT_SUN_SAMPLES
+var _gi_enabled := true
+var _gi_button: Button
 var _temporal_enabled: bool = true
 
 var _motion_paused: bool = false
@@ -406,6 +408,7 @@ func _setup_ray_traced_ao() -> void:
 	_ao = ao_instance as Node
 	_ao.set("scene_root", _scene_root)
 	_ao.set("sun", _key_light)
+	_ao.set("gi_strength", 1.3 if _caldera else 0.6)
 	_ao.set("active", true)
 	_ao.set("radius", _ao_radius)
 	_ao.set("strength", _ao_strength if _ao_enabled else 0.0)
@@ -521,6 +524,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif key_event.keycode == KEY_S:
 				_toggle_sun()
 				get_viewport().set_input_as_handled()
+			elif key_event.keycode == KEY_G:
+				_toggle_gi()
+				get_viewport().set_input_as_handled()
 			elif key_event.keycode == KEY_T:
 				_toggle_temporal()
 				get_viewport().set_input_as_handled()
@@ -574,6 +580,14 @@ func _toggle_sun() -> void:
 			_sun_strength_slider.set_value_no_signal(_sun_strength)
 	_ao.set("active", true)
 	_ao.set("sun_strength", _effective_sun_strength())
+	_sync_hud_state()
+
+
+func _toggle_gi() -> void:
+	if not _ao_supported:
+		return
+	_gi_enabled = not _gi_enabled
+	_ao.set("gi_strength", (1.3 if _caldera else 0.6) if _gi_enabled else 0.0)
 	_sync_hud_state()
 
 
@@ -756,6 +770,11 @@ func _build_hud() -> void:
 	_sun_samples_slider.value_changed.connect(_on_sun_samples_changed)
 
 	vbox.add_child(_make_divider(0.10))
+
+	var gi_row := _add_toggle_header(vbox, "Diffuse GI (G)", "ON")
+	_gi_button = gi_row[1] as Button
+	_gi_button.tooltip_text = "Toggle bounced light. Look for orange light on the rocks above the lava."
+	_gi_button.pressed.connect(_toggle_gi)
 
 	# Temporal Denoising toggle (T).
 	var temp_row: Array[Control] = _add_toggle_header(vbox, "Temporal Denoise (T)", "ON")
@@ -964,6 +983,12 @@ func _sync_hud_state() -> void:
 			_sun_button.disabled = false
 			_style_pill_button(_sun_button, Color(0.26, 0.29, 0.34, 0.88), Color(0.80, 0.83, 0.88))
 
+	if _gi_button != null:
+		_gi_button.disabled = not _ao_supported
+		_gi_button.text = ("ON" if _gi_enabled else "OFF") if _ao_supported else "N/A"
+		var tint := Color(0.65, 0.34, 0.18) if _gi_enabled and _ao_supported else Color(0.26, 0.29, 0.34)
+		_style_pill_button(_gi_button, tint, Color.WHITE)
+
 	if _temporal_button != null:
 		if not _ao_supported:
 			_temporal_button.text = "N/A"
@@ -1010,6 +1035,6 @@ func _sync_hud_state() -> void:
 
 	if _hint_label != null:
 		if _ao_supported:
-			_hint_label.text = "B  Switch scene      H  Hide controls\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
+			_hint_label.text = "G  Bounce light      B  Switch scene      H  Hide controls\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
 		else:
 			_hint_label.text = "Raster shadows     B  Switch scene     H  Hide controls\nP Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"

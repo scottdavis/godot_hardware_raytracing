@@ -25,6 +25,8 @@ func run() -> void:
 		fail("H did not hide the controls")
 		return
 	await press(KEY_P)
+	var caldera: Node = current_scene.get("_caldera")
+	caldera.call("animate", 0.0)
 	var light := current_scene.get_node("KeyLight") as DirectionalLight3D
 	var rotation := light.rotation
 	await process_frame
@@ -50,6 +52,40 @@ func run() -> void:
 		print("Sun shadow coverage ", brighter, " / ", total)
 		if brighter < total * 0.01:
 			fail("Sun shadows barely visible in the opening shot")
+			return
+		await press(KEY_T)
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		lit = root.get_texture().get_image()
+		await press(KEY_G)
+		await RenderingServer.frame_post_draw
+		var ao_only := root.get_texture().get_image()
+		await press(KEY_SPACE)
+		await RenderingServer.frame_post_draw
+		var bare := root.get_texture().get_image()
+		caldera.call("animate", 4.0)
+		light.rotation = rotation
+		for i in 4:
+			await RenderingServer.frame_post_draw
+		var moved := root.get_texture().get_image()
+		await press(KEY_SPACE)
+		await RenderingServer.frame_post_draw
+		var moved_ao := root.get_texture().get_image()
+		var bounced := 0
+		var changing_contacts := 0
+		for y in range(0, lit.get_height(), 6):
+			for x in range(0, lit.get_width(), 6):
+				if lit.get_pixel(x,y).r - ao_only.get_pixel(x,y).r > 0.05:
+					bounced += 1
+				# Subtract each frame's own unoccluded reference to isolate AO.
+				var before := bare.get_pixel(x,y).get_luminance() - ao_only.get_pixel(x,y).get_luminance()
+				var after := moved.get_pixel(x,y).get_luminance() - moved_ao.get_pixel(x,y).get_luminance()
+				var base_delta := bare.get_pixel(x,y).get_luminance() - moved.get_pixel(x,y).get_luminance()
+				if absf(base_delta) < 0.015 and absf(before - after) > 0.025:
+					changing_contacts += 1
+		print("Bounced red and changing AO samples ", [bounced, changing_contacts])
+		if bounced < 100 or changing_contacts < 30:
+			fail("Expected visible bounced light and moving AO")
 			return
 	await press(KEY_B)
 	if not current_scene or current_scene.get("_caldera"):

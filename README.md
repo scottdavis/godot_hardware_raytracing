@@ -9,8 +9,9 @@ The standalone window fits the display up to 1920 × 1080 and targets a
 
 The six Forgefire meshes in `caldera/` are demo assets from the game project.
 Only copy `addons/hardware_raytracing/` when installing the plugin.
-The lava glow uses emissive shading and animated local lights. Hardware
-ray queries provide sunlight shadows and ambient occlusion.
+Press G to compare bounced light on the banks of the lava stream.
+Watch the floating basalt pieces as they move. Their changing transforms
+update the ray tracing scene, while the lava shader animates the emission.
 
 - S toggles sunlight shadows. Watch the long shadows cast by the columns.
 - Space toggles ambient occlusion (AO). Look under the spheres and in corners.
@@ -55,6 +56,9 @@ ao.samples = 8
 ao.sun = $DirectionalLight3D
 ao.sun_angle = 1.5
 ao.sun_samples = 2
+ao.gi_strength = 1.0
+ao.gi_samples = 3
+ao.gi_distance = 6.0
 ao.temporal = true
 $Camera3D.add_child(ao)
 if ao.is_supported():
@@ -76,13 +80,23 @@ shadows by disabling raster shadows on that light while ray tracing is active.
 The host controls the light, so restore its previous setting when removing
 the effect or switching to an unsupported camera.
 
+Diffuse GI is opt-in (`gi_strength` defaults to zero). It sends
+`gi_samples` cosine-weighted rays per pixel up to `gi_distance` world
+units. The closest hardware intersection must match the camera depth
+before the shader samples the opaque HDR color there. This gives one
+bounce from visible surfaces, including animated emission. Offscreen
+and camera-occluded hits contribute no light. The receiver reflectance
+is estimated from scene color and glossy highlights can bleed into GI.
+The sampled lighting precedes this compositor's AO and sun shadows.
+
 The main thread snapshots visible mesh instances. The render thread reuses
 the Rust acceleration structure cache and traces against world-space geometry.
 A 5x5 spatial filter follows depth and normal edges. Temporal filtering
-reprojects the previous visibility mask using the camera transform.
+reprojects the previous visibility and indirect color using the camera transform.
 `history_weight` controls how much history survives. Setting it to zero
 keeps the sampling pattern changing for comparison. Turning `temporal` off
-freezes the pattern. Two RGBA16F history textures require 16 bytes per pixel.
+freezes the pattern. Four RGBA16F history textures require 32 bytes per pixel
+while the pass is active, plus 8 bytes for the unfiltered result.
 
 This post-opaque pass multiplies the already-lit scene color, so shadows
 can also dim ambient light, other lights and emission. It does not replace
@@ -146,12 +160,16 @@ godot --rendering-driver vulkan --script tests/live.gd
 godot --rendering-driver vulkan --script tests/ao.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/sun.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/courtyard.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/gi.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/caldera.gd -- --require-rt
 ```
 
 The headless checks exercise scene collection, edits and listener cleanup.
 The Vulkan checks verify distances, resource reuse, independent demo controls,
-contact shading, moving shadows and render target resizing. The sunlight test
+contact shading, moving shadows and render target resizing. The GI test
+switches emitter color, shortens the ray distance and inserts a blocker
+excluded from the camera. The caldera test measures AO changes between
+two flow positions using an unoccluded reference for each. The sunlight test
 measures frame-to-frame brightness changes along a soft shadow edge using
 one jittered ray per pixel, first with no history and then with history.
 Godot 4.8 on Windows can print `OpTypeRayQueryKHR is not supported yet.`
