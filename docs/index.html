@@ -24,10 +24,11 @@ figure{position:relative;--cut:50%;cursor:ew-resize;touch-action:pan-y;user-sele
 @media(max-width:680px){.shadows{grid-template-columns:1fr}}
 summary{cursor:pointer;color:#ffc69e;margin-bottom:12px}
 .shadows a{position:relative;border-radius:10px;overflow:hidden}
-.shadows img{display:block;width:100%;height:auto;filter:grayscale(1)}
+.shadows img,#shadow-slider img{filter:grayscale(1)}
+.shadows img{display:block;width:100%;height:auto}
 .shadows a:hover span,.shadows a:focus-visible span{color:#ffc69e}
 figure img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#after{clip-path:inset(0 0 0 var(--cut))}
+figure img+img{clip-path:inset(0 0 0 var(--cut))}
 span{position:absolute;top:4%;left:2%;background:#101117de;color:#fff7ed;padding:6px 10px;border-radius:5px;font-size:clamp(11px,1.3vw,15px);font-weight:600;pointer-events:none}
 span+span{left:auto;right:2%}
 figure:focus-visible{outline:3px solid #ffae76}
@@ -37,7 +38,7 @@ footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;
 @media(max-width:550px){nav strong{width:100%}button{padding:7px 10px;font-size:13px}main{margin-top:15px}i:before{width:28px;line-height:28px}}
 </style>
 <main>
-<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="#bounce-film">GI video ↓</a> &nbsp; <a href="#contacts">Shadow stills ↓</a> &nbsp; <a href="#film">AO video ↓</a> &nbsp; <a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></nav>
+<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="#bounce-film">GI video ↓</a> &nbsp; <a href="#contacts">AO slider ↓</a> &nbsp; <a href="#film">AO video ↓</a> &nbsp; <a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></nav>
 <h1 style="margin-top:24px">Obsidian Caldera</h1>
 <p><strong>GI means global illumination.</strong> The lava glows in both views. With GI on, its orange light also reaches the underside of the boulder.</p>
 <header><section aria-label="Comparison">
@@ -54,8 +55,13 @@ footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;
 <a href="ao-performance.mp4" download>Download the 1080p AO comparison</a>
 <p>GeForce RTX 4080 SUPER · Godot 4.8 Vulkan · 2560 × 1440 internal · 1.2 m radius. RT uses eight rays per half-resolution site with temporal filtering. GI and sun shadows are off. Each panel shows the same center crop.</p>
 <p>FPS and Godot-reported video memory were sampled every 0.5 seconds in separate uncapped runs without recording. Each measurement is shown at its corresponding point in the 30 fps video. VRAM covers Godot's reported allocations, excluding other applications.</p>
-<h2 id="contacts">Where are the shadows?</h2>
-<p>With the lava glow removed, look at the base of the center rock. Ambient occlusion adds a soft dark band where the rock meets the ground. Blocking the sun casts the longer shadow to the right. Select any image to see it at full size.</p>
+<h2 id="contacts">Compare shadows without the lava glow</h2>
+<p>Drag the divider across the base of the center rock or use the arrow keys. Both views have sunlight shadows turned off.</p>
+<figure id="shadow-slider" role="slider" tabindex="0" aria-label="Godot SSAO on the left and ray-traced ambient occlusion on the right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+<img src="shadow-ssao.jpg" alt=""><img src="shadow-rt.jpg" alt="">
+<span>Godot SSAO</span><span>Ray-traced AO</span><i></i>
+</figure>
+<p>Ambient occlusion adds a soft dark band where the rock meets the ground. In the last image, blocking the sun casts the longer shadow to the right. Select a still to see it at full size.</p>
 <section class="shadows" aria-label="Shadow comparison at the same instant">
 <a href="shadow-off.jpg"><img src="shadow-off.jpg" alt="The rock sits on a uniformly lit surface." width="960" height="540" loading="lazy"><span>AO off</span></a>
 <a href="shadow-ssao.jpg"><img src="shadow-ssao.jpg" alt="A faint shadow appears at the base." width="960" height="540" loading="lazy"><span>Godot SSAO</span></a>
@@ -85,13 +91,30 @@ const modes = [
 const scene = document.querySelector('#scene');
 const labels = scene.querySelectorAll('span');
 const buttons = document.querySelectorAll('button');
-let cut = 50;
-function setCut(x) {
-  cut = Math.min(100,Math.max(0,x));
-  scene.style.setProperty('--cut',cut+'%');
-  scene.setAttribute('aria-valuenow',Math.round(cut));
-  scene.setAttribute('aria-valuetext',Math.round(cut)+'% '+labels[0].textContent);
+function initSlider(scene) {
+  const labels = scene.querySelectorAll('span');
+  let cut = 50;
+  function setCut(x) {
+    cut = Math.min(100,Math.max(0,x));
+    scene.style.setProperty('--cut',cut+'%');
+    scene.setAttribute('aria-valuenow',Math.round(cut));
+    scene.setAttribute('aria-valuetext',Math.round(cut)+'% '+labels[0].textContent+', '+(100-Math.round(cut))+'% '+labels[1].textContent);
+  }
+  function drag(e) {
+    const rect=scene.getBoundingClientRect();
+    setCut(100*(e.clientX-rect.left)/rect.width);
+  }
+  scene.onpointerdown=e=>{scene.setPointerCapture(e.pointerId);drag(e)};
+  scene.onpointermove=e=>{if(scene.hasPointerCapture(e.pointerId))drag(e)};
+  scene.onkeydown=e=>{
+    const values={ArrowLeft:cut-3,ArrowRight:cut+3,Home:0,End:100};
+    if(Object.hasOwn(values,e.key)){e.preventDefault();setCut(values[e.key])}
+  };
+  setCut(50);
+  return setCut;
 }
+const setCut = initSlider(scene);
+initSlider(document.querySelector('#shadow-slider'));
 function select(index) {
   const mode = modes[index];
   buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
@@ -103,16 +126,6 @@ function select(index) {
   setCut(index===0?65:50);
 }
 buttons.forEach((b,i)=>b.onclick=()=>select(i));
-function drag(e) {
-  const rect=scene.getBoundingClientRect();
-  setCut(100*(e.clientX-rect.left)/rect.width);
-}
-scene.onpointerdown=e=>{scene.setPointerCapture(e.pointerId);drag(e)};
-scene.onpointermove=e=>{if(scene.hasPointerCapture(e.pointerId))drag(e)};
-scene.onkeydown=e=>{
-  const values={ArrowLeft:cut-3,ArrowRight:cut+3,Home:0,End:100};
-  if(Object.hasOwn(values,e.key)){e.preventDefault();setCut(values[e.key])}
-};
 select(0);
 </script>
 </html>
