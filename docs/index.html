@@ -31,7 +31,7 @@ footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;
 @media(max-width:550px){nav strong{width:100%}button{padding:7px 10px;font-size:13px}main{margin-top:15px}i:before{width:28px;line-height:28px}}
 </style>
 <main>
-<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="#film">Watch film ↓</a> &nbsp; <a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></nav>
+<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="#film">Watch AO comparison ↓</a> &nbsp; <a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></nav>
 <header><h1>Obsidian Caldera</h1><section aria-label="Comparison">
 <button aria-pressed="true">Lava bounce</button><button aria-pressed="false">All effects</button><button aria-pressed="false">SSAO vs RT</button>
 </section></header>
@@ -40,11 +40,17 @@ footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;
 <span>GI off</span><span>GI on</span><i></i>
 </figure>
 <footer><p id="note"></p><b>Drag or use ← →</b></footer>
-<h2 id="film">Light in motion</h2>
+<h2 id="film">SSAO vs. ray-traced AO</h2>
+<p>Godot SSAO on the left, ray-traced AO on the right. Both follow the same camera path through the caldera. Watch the contact shadows around the floating basalt.</p>
+<video controls loop muted playsinline preload="none" poster="ao-poster.jpg" src="ao-performance.mp4"></video>
+<a href="ao-performance.mp4" download>Download the 1080p AO comparison</a>
+<p>GeForce RTX 4080 SUPER · Godot 4.8 Vulkan · 2560 × 1440 internal · 1.2 m radius. RT uses eight rays per half-resolution site with temporal filtering. GI and sun shadows are off. Each panel shows the same center crop.</p>
+<p>FPS and Godot-reported video memory were sampled every 0.5 seconds in separate uncapped runs without recording. Each measurement is shown at its corresponding point in the 30 fps video. VRAM covers Godot's reported allocations, excluding other applications.</p>
+<h2 id="bounce-film">Light in motion</h2>
 <p>Watch the same flow with diffuse GI off and on. The moving basalt casts contact shadows as it travels downstream.</p>
 <video controls loop muted playsinline preload="none" poster="lit.jpg" src="caldera.mp4"></video>
 <a href="caldera.mp4" download>Download the 1080p film</a>
-<p>Captured on a GeForce RTX 4080 SUPER using the demo's full-resolution tracing mode. The film uses a low sun, reduced fill and increased bounce strength for this comparison. Indirect lighting uses a single bounce from visible surfaces.</p>
+<p>Captured on a GeForce RTX 4080 SUPER using the demo's full-resolution tracing mode. The GI film uses a low sun, reduced fill and increased bounce strength for this comparison. Indirect lighting uses a single bounce from visible surfaces.</p>
 </main>
 <script>
 const modes = [

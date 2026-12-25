@@ -7,14 +7,26 @@ A Rust GDExtension and Forward+ compositor effect for Godot 4.8.
 Drag across the boulder to reveal the orange light bouncing off the lava.
 Switch between diffuse GI, the full lighting stack and SSAO versus ray-traced AO.
 
-[![Open the HTML comparison of lava lighting with and without ray-traced GI](docs/flow.webp)](https://scottdavis.github.io/godot_hardware_raytracing/)
+## [Watch SSAO vs. ray-traced AO with FPS and VRAM](https://scottdavis.github.io/godot_hardware_raytracing/#film)
 
-**[Watch the 13-second film](https://scottdavis.github.io/godot_hardware_raytracing/#film)** · [Download 1080p MP4](https://raw.githubusercontent.com/scottdavis/godot_hardware_raytracing/main/docs/caldera.mp4)
+[![Side-by-side video with Godot SSAO on the left and ray-traced AO on the right, including FPS and VRAM](docs/ao-poster.jpg)](https://scottdavis.github.io/godot_hardware_raytracing/#film)
 
-The film uses full-resolution tracing, a low sun and increased GI strength.
+[Download the 1080p comparison](https://raw.githubusercontent.com/scottdavis/godot_hardware_raytracing/main/docs/ao-performance.mp4)
+
+Both sides use a 1.2 m radius with GI and sun shadows off. The RT pass uses eight
+rays per half-resolution site and also darkens emission. Each panel shows the
+same center crop from a 2560 × 1440 internal render on an RTX 4080 SUPER.
+
+The overlays show FPS and Godot-reported video memory sampled every half second
+in separate uncapped runs along the same path, without video capture overhead.
+The finished video plays at 30 fps.
+
+### [Watch the lava GI film](https://scottdavis.github.io/godot_hardware_raytracing/#bounce-film)
+
+[![Matched frames with diffuse GI off and on](docs/flow.webp)](https://scottdavis.github.io/godot_hardware_raytracing/#bounce-film)
+
+This second film uses full-resolution tracing, a low sun and increased GI strength.
 The moving divider compares synchronized frames with only GI switched.
-In the AO comparison, both methods use a 1.2 m radius with GI and sun shadows off.
-The RT pass also darkens emission, which affects the contrast along the lava.
 
 ## Explore the demo
 
