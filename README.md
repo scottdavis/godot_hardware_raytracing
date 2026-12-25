@@ -11,6 +11,8 @@ capability at runtime. Installing a native library alone does not enable tracing
 
 [Installation and GDScript examples](https://scottdavis.github.io/godot_hardware_raytracing/usage.html)
 
+All six videos use 4× MSAA on Vulkan Forward+. The four split-screen comparisons show FPS and video memory for each side.
+
 ## [Open the interactive lighting demo ↗](https://scottdavis.github.io/godot_hardware_raytracing/)
 
 **GI means global illumination.** The lava glows on both sides. With GI enabled,

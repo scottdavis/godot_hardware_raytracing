@@ -78,7 +78,7 @@ figure{margin-bottom:10px}
 </div>
 <div class="movie">
 <video controls loop muted playsinline preload="none" poster="gi-poster.jpg" src="gi-performance.mp4" aria-label="Global illumination comparison with FPS and VRAM"></video>
-<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan <a href="gi-performance.mp4" download>Download 1080p video ↓</a></div>
+<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan · 4× MSAA <a href="gi-performance.mp4" download>Download 1080p video ↓</a></div>
 </div>
 <details><summary>Capture settings and performance</summary>
 <p>Sun shadows and ambient occlusion stay on. The video uses eight rays per half-resolution sample and filters the result. The same buffers stay allocated with GI off.</p>
@@ -91,7 +91,7 @@ figure{margin-bottom:10px}
 <span>Forward+</span><span>Forward+ with RT</span><i></i>
 </figure>
 </details>
-<details><summary>Earlier full-resolution video</summary><p>Watch the same flow with diffuse GI off and on. The moving basalt casts contact shadows as it travels downstream.</p>
+<details><summary>Full-resolution video with 4× MSAA</summary><p>Watch the same flow with diffuse GI off and on. The moving basalt casts contact shadows as it travels downstream.</p>
 <video controls loop muted playsinline preload="none" poster="lit.jpg" src="caldera.mp4"></video>
 <a href="caldera.mp4" download>Download the 1080p film</a>
 <p>Captured on a GeForce RTX 4080 SUPER using the demo's full-resolution tracing mode. The GI film uses a low sun, reduced fill and increased bounce strength for this comparison. Indirect lighting uses a single bounce from visible surfaces.</p>
@@ -115,20 +115,20 @@ figure{margin-bottom:10px}
 </div>
 <div class="movie">
 <video controls loop muted playsinline preload="none" poster="ao-poster.jpg" src="ao-performance.mp4" aria-label="Ambient occlusion comparison with FPS and VRAM"></video>
-<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan <a href="ao-performance.mp4" download>Download 1080p video ↓</a></div>
+<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan · 4× MSAA <a href="ao-performance.mp4" download>Download 1080p video ↓</a></div>
 </div>
 <details><summary>Capture settings and performance</summary>
 <p>The monochrome slider removes the lava glow. The video compares a 1.2 m radius with sunlight shadows and GI off. Ray tracing uses eight rays per half-resolution sample with temporal filtering.</p>
 <p>FPS means frames per second. VRAM is the video memory Godot reports for the project. We sampled both every half second during separate uncapped runs along the same camera path. The comparison videos play at 30 fps.</p>
 </details>
 <details><summary>Compare ambient occlusion in color</summary>
-<p>Both views use a 1.2 m radius with sunlight shadows and GI off. Ray tracing uses 12 rays per pixel and also darkens emission.</p>
+<p>Both views use a 1.2 m radius with sunlight shadows and GI off. Ray tracing uses eight rays per half-resolution sample and also darkens emission.</p>
 <figure role="slider" tabindex="0" aria-label="Compare ambient occlusion in color" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
 <img loading="lazy" src="ssao.jpg" alt=""><img loading="lazy" src="rtao.jpg" alt="">
 <span>Godot SSAO</span><span>Ray-traced AO</span><i></i>
 </figure>
 </details>
-<details><summary>Separate contact shadows from sunlight</summary><p>Ambient occlusion adds a soft dark band where the rock meets the ground. In the last image, blocking the sun casts the longer shadow to the right. Select a still to see it at full size.</p>
+<details><summary>Separate contact shadows from sunlight (4× MSAA)</summary><p>Ambient occlusion adds a soft dark band where the rock meets the ground. In the last image, blocking the sun casts the longer shadow to the right. Select a still to see it at full size.</p>
 <section class="shadows" aria-label="Shadow comparison at the same instant">
 <a href="shadow-off.jpg"><img src="shadow-off.jpg" alt="The rock sits on a uniformly lit surface." width="960" height="540" loading="lazy"><span>AO off</span></a>
 <a href="shadow-ssao.jpg"><img src="shadow-ssao.jpg" alt="A faint shadow appears at the base." width="960" height="540" loading="lazy"><span>Godot SSAO</span></a>
@@ -155,10 +155,10 @@ figure{margin-bottom:10px}
 </div>
 <div class="movie">
 <video controls loop muted playsinline preload="none" poster="reflections-poster.jpg" src="reflections.mp4" aria-label="Reflections comparison with FPS and VRAM"></video>
-<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan <a href="reflections.mp4" download>Download 1080p video ↓</a></div>
+<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan · 4× MSAA <a href="reflections.mp4" download>Download 1080p video ↓</a></div>
 </div>
 <details><summary>Capture settings and performance</summary>
-<p>The original recording uses only visible scene color. We darkened the floor, brightened the ball, hid the front curbs and disabled sky reflections. The two shots averaged 700 FPS with reflections off and 633 FPS with reflections on. Godot reported 238.1 MiB in both runs.</p>
+<p>The floor reflects the ball and courtyard. At 4× MSAA the two shots averaged 597 FPS with reflections off and 537 FPS with reflections on. Godot reported 510.6 MiB in both runs.</p>
 <p>FPS means frames per second. VRAM is the video memory Godot reports for the project. We sampled both every half second during separate uncapped runs along the same camera path. The comparison videos play at 30 fps.</p>
 </details>
 
@@ -181,7 +181,7 @@ figure{margin-bottom:10px}
 </div>
 <div class="movie">
 <video controls loop muted playsinline preload="none" poster="offscreen-poster.jpg" src="offscreen.mp4" aria-label="Off-screen reflections comparison with FPS and VRAM"></video>
-<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan <a href="offscreen.mp4" download>Download 1080p video ↓</a></div>
+<div class="foot">GeForce RTX 4080 SUPER · Godot 4.8 · Vulkan · 4× MSAA <a href="offscreen.mp4" download>Download 1080p video ↓</a></div>
 </div>
 <details><summary>Capture settings and performance</summary>
 <p>We repositioned the overhead lights for two close-ups, hid the front curbs, darkened the floor, brightened the ball and disabled sky reflections. Only off-screen hits change. Their colors are estimated from materials. Run-to-run variation can exceed the cost of this feature.</p>
