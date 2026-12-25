@@ -1,8 +1,16 @@
 # Godot Hardware Ray Tracing
 
 A Rust GDExtension and Forward+ compositor effect for Godot 4.8.
-Run the courtyard and press P to pause the moving objects. Compare these effects
-from the same camera position.
+The demo opens in the obsidian caldera. Follow the lava upstream and watch
+the sunlight move across the edges of the split rocks. Press P to freeze
+the light and lava, H to hide the controls, or B to switch to the courtyard.
+The standalone window fits the display up to 1920 × 1080 and targets a
+2560-pixel internal width with up to 2× supersampling.
+
+The six Forgefire meshes in `caldera/` are demo assets from the game project.
+Only copy `addons/hardware_raytracing/` when installing the plugin.
+The lava glow uses emissive shading and animated local lights. Hardware
+ray queries provide sunlight shadows and ambient occlusion.
 
 - S toggles sunlight shadows. Watch the long shadows cast by the columns.
 - Space toggles ambient occlusion (AO). Look under the spheres and in corners.
@@ -138,6 +146,7 @@ godot --rendering-driver vulkan --script tests/live.gd
 godot --rendering-driver vulkan --script tests/ao.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/sun.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/courtyard.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/caldera.gd -- --require-rt
 ```
 
 The headless checks exercise scene collection, edits and listener cleanup.

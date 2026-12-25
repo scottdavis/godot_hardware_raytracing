@@ -13,6 +13,7 @@ func press(code: Key) -> void:
 	await process_frame
 
 func run() -> void:
+	preload("res://ao_demo.gd").show_caldera = false
 	var demo: Node = preload("res://ao_demo.tscn").instantiate()
 	root.add_child(demo)
 	await process_frame

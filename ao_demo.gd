@@ -50,6 +50,10 @@ var _temporal_enabled: bool = true
 var _motion_paused: bool = false
 var _motion_time: float = 0.0
 
+const Caldera = preload("res://caldera/caldera.gd")
+static var show_caldera := true
+var _caldera: Caldera
+var _target := DEFAULT_ORBIT_TARGET
 var _orbit_yaw: float = DEFAULT_ORBIT_YAW
 var _orbit_pitch: float = DEFAULT_ORBIT_PITCH
 var _orbit_distance: float = DEFAULT_ORBIT_DISTANCE
@@ -94,8 +98,14 @@ var _mat_brass: StandardMaterial3D = null
 
 func _ready() -> void:
 	_configure_rendering()
-	_create_materials()
-	_build_scene()
+	if show_caldera:
+		_caldera = Caldera.new()
+		_scene_root.add_child(_caldera)
+		_caldera.build(_world_env, _key_light, $FillLight)
+		_reset_camera()
+	else:
+		_create_materials()
+		_build_scene()
 	_update_camera_transform()
 	_setup_ray_traced_ao()
 	_build_hud()
@@ -103,6 +113,15 @@ func _ready() -> void:
 
 
 func _configure_rendering() -> void:
+	if get_tree().current_scene == self and DisplayServer.get_name() != "headless":
+		var window := get_window()
+		window.content_scale_size = Vector2i(1152, 648)
+		var available := DisplayServer.screen_get_usable_rect(window.current_screen)
+		if not window.is_embedded() and window.mode == Window.MODE_WINDOWED:
+			var width := mini(1920, mini(available.size.x - 48, int((available.size.y - 80) * 16.0 / 9.0)))
+			window.size = Vector2i(width, roundi(width * 9.0 / 16.0))
+			window.position = available.get_center() - window.size / 2
+		window.scaling_3d_scale = clampf(2560.0 / maxf(1.0, window.size.x), 1.0, 2.0)
 	var vp: Viewport = get_viewport()
 	if vp != null:
 		vp.msaa_3d = Viewport.MSAA_DISABLED
@@ -422,8 +441,11 @@ func _setup_ray_traced_ao() -> void:
 func _process(delta: float) -> void:
 	if not _motion_paused:
 		_motion_time += delta
-		_update_rolling_orb(_motion_time)
-		_update_hover_block(_motion_time)
+		if _caldera:
+			_caldera.animate(_motion_time)
+		else:
+			_update_rolling_orb(_motion_time)
+			_update_hover_block(_motion_time)
 
 	_fps_accum += delta
 	if _fps_accum >= 0.25:
@@ -481,14 +503,19 @@ func _update_camera_transform() -> void:
 		_orbit_distance * sin(-_orbit_pitch),
 		_orbit_distance * cos_pitch * cos(_orbit_yaw)
 	)
-	_camera.look_at_from_position(DEFAULT_ORBIT_TARGET + offset, DEFAULT_ORBIT_TARGET, Vector3.UP)
+	_camera.look_at_from_position(_target + offset, _target, Vector3.UP)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key_event: InputEventKey = event as InputEventKey
 		if key_event.pressed and not key_event.echo:
-			if key_event.keycode == KEY_SPACE:
+			if key_event.keycode == KEY_B and get_tree().current_scene == self:
+				show_caldera = not show_caldera
+				get_tree().reload_current_scene.call_deferred()
+			elif key_event.keycode == KEY_H:
+				$HudLayer.visible = not $HudLayer.visible
+			elif key_event.keycode == KEY_SPACE:
 				_toggle_ao()
 				get_viewport().set_input_as_handled()
 			elif key_event.keycode == KEY_S:
@@ -564,6 +591,13 @@ func _toggle_motion() -> void:
 
 
 func _reset_camera() -> void:
+	if _caldera:
+		_target = Vector3(0, 1.1, 0)
+		_orbit_yaw = 0.0
+		_orbit_pitch = -0.115
+		_orbit_distance = 8.8
+		_update_camera_transform()
+		return
 	_orbit_yaw = DEFAULT_ORBIT_YAW
 	_orbit_pitch = DEFAULT_ORBIT_PITCH
 	_orbit_distance = DEFAULT_ORBIT_DISTANCE
@@ -976,6 +1010,6 @@ func _sync_hud_state() -> void:
 
 	if _hint_label != null:
 		if _ao_supported:
-			_hint_label.text = "Compare ray sun shadows (S), contact AO (Space), and temporal denoise (T).\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
+			_hint_label.text = "B  Switch scene      H  Hide controls\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
 		else:
-			_hint_label.text = "Hardware ray queries unavailable. Showing raster KeyLight shadow fallback.\nP Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
+			_hint_label.text = "Raster shadows     B  Switch scene     H  Hide controls\nP Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
