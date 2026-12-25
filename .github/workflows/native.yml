@@ -44,8 +44,9 @@ jobs:
             rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
             cargo +stable build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
             lipo -create target/*-apple-darwin/release/"$LIBRARY" -output "native/$LIBRARY"
-            lipo -verify_arch arm64 x86_64 "native/$LIBRARY"
+            lipo "native/$LIBRARY" -verify_arch arm64 x86_64
             codesign --force --sign - "native/$LIBRARY"
+            codesign --verify --all-architectures "native/$LIBRARY"
           else
             cargo +stable build --release --locked
             cp "target/release/$LIBRARY" native/
