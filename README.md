@@ -1,6 +1,22 @@
 # Godot Hardware Ray Tracing
 
 A Rust GDExtension and Forward+ compositor effect for Godot 4.8.
+
+[![Flowing lava and drifting basalt lit by ray-traced sunlight and diffuse GI](docs/flow.webp)](https://scottdavis.github.io/godot_hardware_raytracing/#film)
+
+**[Watch the 1080p demo](https://scottdavis.github.io/godot_hardware_raytracing/#film)** · [Download MP4](https://raw.githubusercontent.com/scottdavis/godot_hardware_raytracing/main/docs/caldera.mp4) · [Drag the AO slider](https://scottdavis.github.io/godot_hardware_raytracing/)
+
+## Godot SSAO vs. hardware ray-traced AO
+
+[![Animated wipe between Godot SSAO on the left and ray-traced AO on the right](docs/compare.webp)](https://scottdavis.github.io/godot_hardware_raytracing/)
+
+**[Open the interactive comparison](https://scottdavis.github.io/godot_hardware_raytracing/)** and drag across the basalt at the lava surface.
+Godot SSAO is on the left and eight-ray AO on the right. Both use a 1.2 m radius,
+the same frame, and no GI or sunlight shadows. The compositor also darkens emission,
+so part of the difference comes from how the lighting is applied.
+
+## Explore the demo
+
 The demo opens in the obsidian caldera. Follow the lava upstream and watch
 the sunlight move across the edges of the split rocks. Press P to freeze
 the light and lava, H to hide the controls, or B to switch to the courtyard.
@@ -28,16 +44,16 @@ On Windows x86-64 run `./build.ps1` from PowerShell, or run these commands
 directly with Cargo on PATH. Close the project before replacing the DLL.
 
 ```powershell
-cargo build --locked
+cargo build --release --locked
 New-Item -ItemType Directory -Force addons/hardware_raytracing/bin
-Copy-Item target/debug/godot_rt.dll addons/hardware_raytracing/bin
+Copy-Item target/release/godot_rt.dll addons/hardware_raytracing/bin
 godot --headless --import
 godot --rendering-driver vulkan
 ```
 
-Windows was tested using `cargo +stable-gnu build --locked` with the
+Windows was tested using `cargo +stable-gnu build --release --locked` with the
 stable-x86_64-pc-windows-gnu toolchain. For Linux x86-64 copy
-`target/debug/libgodot_rt.so` into the same bin directory (untested).
+`target/release/libgodot_rt.so` into the same bin directory (untested).
 The native binaries are local build products. Copy the built
 `addons/hardware_raytracing` directory into a project and reopen it.
 Godot registers the extension automatically. There is no editor toggle.
@@ -53,6 +69,7 @@ ao.scene_root = self
 ao.radius = 1.5
 ao.strength = 0.85
 ao.samples = 8
+ao.half_resolution = true
 ao.sun = $DirectionalLight3D
 ao.sun_angle = 1.5
 ao.sun_samples = 2
@@ -85,18 +102,22 @@ Diffuse GI is opt-in (`gi_strength` defaults to zero). It sends
 units. The closest hardware intersection must match the camera depth
 before the shader samples the opaque HDR color there. This gives one
 bounce from visible surfaces, including animated emission. Offscreen
-and camera-occluded hits contribute no light. The receiver reflectance
-is estimated from scene color and glossy highlights can bleed into GI.
+and camera-occluded hits contribute no light. The receiver uses a fixed 22% diffuse reflectance because the pass lacks
+a material albedo buffer. Glossy highlights can bleed into GI.
 The sampled lighting precedes this compositor's AO and sun shadows.
 
 The main thread snapshots visible mesh instances. The render thread reuses
 the Rust acceleration structure cache and traces against world-space geometry.
-A 5x5 spatial filter follows depth and normal edges. Temporal filtering
+Full resolution uses a 5x5 bilateral filter. Set `half_resolution` to
+trace AO, sun and GI at one site per 2x2 block. This mode uses a 3x3
+filter and full-resolution depth and normals for reconstruction.
+The demo enables this by default. Thin features may lose shading. Temporal filtering
 reprojects the previous visibility and indirect color using the camera transform.
 `history_weight` controls how much history survives. Setting it to zero
 keeps the sampling pattern changing for comparison. Turning `temporal` off
 freezes the pattern. Four RGBA16F history textures require 32 bytes per pixel
-while the pass is active, plus 8 bytes for the unfiltered result.
+at trace resolution, plus 8 bytes for the unfiltered result. Half
+resolution reduces this working set by 75%.
 
 This post-opaque pass multiplies the already-lit scene color, so shadows
 can also dim ambient light, other lights and emission. It does not replace
@@ -162,7 +183,13 @@ godot --rendering-driver vulkan --script tests/sun.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/courtyard.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/gi.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/caldera.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/ao_benchmark.gd
 ```
+
+The benchmark reports median whole-frame time over three 180-frame runs
+of the same animation with GI and sunlight shadows disabled. Subtract the
+AO-off median for incremental cost. Use a release DLL and an idle desktop.
+Append `--half` after `--require-rt` for half-resolution GI and sun tests.
 
 The headless checks exercise scene collection, edits and listener cleanup.
 The Vulkan checks verify distances, resource reuse, independent demo controls,

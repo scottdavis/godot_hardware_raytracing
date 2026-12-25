@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Obsidian Caldera · Godot Hardware Ray Tracing</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101117;color:#faf5ed;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1120px,94vw);margin:32px auto 64px}a{color:#ffae76}nav{display:flex;justify-content:space-between;gap:12px;font-size:14px}
+h1{font-size:clamp(30px,5vw,58px);letter-spacing:-.04em;margin:.55em 0 0}
+h2{margin:1.5em 0 0}p{color:#c9c9d3;max-width:76ch}
+video,figure{display:block;width:100%;margin:20px 0;border-radius:12px;overflow:hidden;background:#1d1f2d}
+figure{position:relative;aspect-ratio:790/530;--cut:50%}
+img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:bottom right}
+figure.wide{aspect-ratio:16/9}figure:not(.wide) img{width:243.04%;height:203.78%;inset:auto 0 0 auto}
+.layer{position:absolute;inset:0;clip-path:inset(0 0 0 var(--cut))}
+label,button{font:600 14px system-ui;color:inherit;background:#1c1d28;border:1px solid #434555;border-radius:9px;padding:8px 14px}
+button{cursor:pointer}button[aria-pressed=true]{border-color:#ffae76;color:#ffae76}
+label{position:absolute;top:10px;left:10px;background:#101117df;pointer-events:none}
+label+label{left:auto;right:10px}input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
+figure:focus-within{outline:3px solid #ffae76}
+i{position:absolute;left:var(--cut);height:100%;border-left:2px solid white;pointer-events:none}
+i:before{content:"↔";position:absolute;top:50%;transform:translate(-50%,-50%);background:white;color:#171721;font:700 24px/40px system-ui;text-align:center;width:40px;border-radius:50%}
+</style>
+</head>
+<body><main>
+<nav><a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub repository</a><a href="#film">Watch the demo ↓</a></nav>
+<h1>Obsidian Caldera</h1>
+<p>Drag the divider or use the arrow keys to compare ambient occlusion under the floating basalt. Both captures use the same camera and 1.2 m radius with sunlight shadows and diffuse GI disabled.</p>
+<button id="detail" aria-pressed="true">Lava detail</button>
+<button id="full" aria-pressed="false">Full scene</button>
+<figure id="scene">
+<img src="ssao.jpg" alt="Godot screen-space ambient occlusion">
+<div class="layer"><img src="rtao.jpg" alt="Hardware ray-traced ambient occlusion"></div>
+<label for="divider">Godot SSAO</label><label for="divider">Ray-traced AO</label>
+<i></i><input type="range" id="divider" min="0" max="100" value="50" aria-label="Percentage showing Godot SSAO">
+</figure>
+<p>Godot 4.8 Forward+ · Vulkan · GeForce RTX 4080 SUPER · 2560 × 1440 internal resolution. Ray-traced AO uses eight rays per half-resolution sample with temporal filtering.</p>
+<h2 id="film">Lighting in motion</h2>
+<p>Watch the rocks drift downstream and the lava light change along the banks. This capture includes one diffuse bounce, soft sunlight shadows and ambient occlusion.</p>
+<video controls loop muted playsinline preload="metadata" src="caldera.mp4"></video>
+<a href="caldera.mp4" download>Download the 1080p video</a>
+</main>
+<script>
+const scene = document.querySelector('#scene');
+const slider = document.querySelector('#divider');
+slider.oninput = () => scene.style.setProperty('--cut', slider.value + '%');
+for (const button of document.querySelectorAll('button')) {
+  button.onclick = () => {
+    scene.classList.toggle('wide', button.id === 'full');
+    for (const option of document.querySelectorAll('button')) option.setAttribute('aria-pressed', String(option === button));
+  };
+}
+</script></body></html>
