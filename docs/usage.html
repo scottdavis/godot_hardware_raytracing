@@ -21,7 +21,7 @@ dt{margin-top:16px;color:#fff7ed;font-weight:650}dd{margin:4px 0 0}summary{curso
 <h2 id="install">Install the plugin</h2>
 <ol><li>Close Godot. Download the <a href="https://github.com/scottdavis/godot_hardware_raytracing/releases/latest">latest plugin ZIP</a> for your platform or choose the all-platform archive. Reflections require 0.2.0 or later.</li>
 <li>Extract beside <code>project.godot</code>. Check that <code>addons/hardware_raytracing/bin/</code> contains your native library.</li>
-<li>Open the project in standard-precision Godot 4.8. Use Forward+ with Vulkan, one camera view and 3D MSAA disabled. Let shader imports finish.</li></ol>
+<li>Open the project in standard-precision Godot 4.8. Use Forward+ with Vulkan and one camera view. For 3D MSAA, use 0.2.1 or newer. Let shader imports finish.</li></ol>
 <h2 id="setup">First scene</h2>
 <p>Attach the script below to World. Make Camera3D current and aim it at a polished floor with a brightly colored box above it. Set the floor roughness to 0.05. Add a light so the box is visible.</p>
 <pre>World (Node3D)
@@ -40,8 +40,8 @@ var lighting: RT
 func _ready() -&gt; void:
 	var effect := RT.new()
 	var reason := effect.support_message()
-	if not reason.is_empty() or get_viewport().msaa_3d != Viewport.MSAA_DISABLED:
-		print(reason if not reason.is_empty() else "Disable 3D MSAA for ray tracing.")
+	if not reason.is_empty():
+		print(reason)
 		effect.free()
 		return
 
@@ -78,6 +78,7 @@ func remove_effect() -&gt; void:
 		lighting.queue_free()
 		lighting = null</code></pre>
 <h2 id="support">Troubleshooting</h2>
+<p>With MSAA, lighting runs after transparency. Water, particles and 3D labels can inherit shadows or reflections from opaque objects behind them. GI and reflections can also sample their colors. Switch to FXAA or TAA if that is distracting.</p>
 <p>DirectX 12 supports DXR. Godot 4.8’s D3D12 driver does not expose the ray queries used here. On Windows we verified Vulkan on an RTX 4080 SUPER. Linux and macOS GPU rendering remain unverified.</p>
 <p>Try <code>godot --rendering-driver vulkan</code>. If the extension is unavailable, check the platform library and restart the editor. For the complete demo, extract the matching source archive and add the plugin ZIP there.</p>
 <a href="https://github.com/scottdavis/godot_hardware_raytracing#build-and-run">Build from source and run GPU tests ↗</a>

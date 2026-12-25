@@ -3,6 +3,9 @@ extends SceneTree
 const AO = preload("res://addons/hardware_raytracing/ray_traced_ao.gd")
 
 func _initialize() -> void:
+	for level in [2, 4, 8]:
+		if "--msaa=%d" % level in OS.get_cmdline_user_args():
+			root.msaa_3d = {2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X, 8: Viewport.MSAA_8X}[level]
 	run.call_deferred()
 
 func sample_patch() -> Color:

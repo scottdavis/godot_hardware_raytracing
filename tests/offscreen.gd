@@ -13,6 +13,9 @@ const RIGHT_PANEL_POS := Vector3(2.4, 0.0, 5.0)
 
 
 func _initialize() -> void:
+	for level in [2, 4, 8]:
+		if "--msaa=%d" % level in OS.get_cmdline_user_args():
+			root.msaa_3d = {2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X, 8: Viewport.MSAA_8X}[level]
 	run.call_deferred()
 
 
@@ -164,6 +167,13 @@ func run() -> void:
 	# 1. Offscreen reflection reflects emitter behind camera; disabling offscreen_reflections clears it.
 	effect.reflection_strength = 1.0
 	var red_offscreen: Color = await sample_patch()
+	var initial_msaa := root.msaa_3d
+	for level in [Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_8X, Viewport.MSAA_DISABLED, initial_msaa]:
+		root.msaa_3d = level
+		var switched := await sample_patch()
+		if not is_red_reflection(switched, baseline):
+			fail("Reflection lost after switching MSAA to %d" % level)
+			return
 
 	effect.offscreen_reflections = false
 	var fallback_disabled: Color = await sample_patch()

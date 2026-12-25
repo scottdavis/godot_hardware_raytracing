@@ -2,7 +2,7 @@
 
 A Rust GDExtension and Forward+ compositor effect for Godot 4.8.
 
-**Use Vulkan Forward+ with 3D MSAA disabled.** DirectX 12 supports DXR,
+**Use Vulkan Forward+.** DirectX 12 supports DXR,
 but [Godot 4.8’s D3D12 driver](https://github.com/godotengine/godot/blob/4.8-stable/drivers/d3d12/rendering_device_driver_d3d12.cpp#L6120-L6140)
 does not expose the ray queries this plugin needs. On the same RTX 4080 SUPER,
 the [Vulkan driver](https://github.com/godotengine/godot/blob/4.8-stable/drivers/vulkan/rendering_device_driver_vulkan.cpp#L7501)
@@ -192,7 +192,12 @@ if ao.is_supported():
 Radius and bias use world units. Increase bias for self-shadow artifacts,
 or lower radius to keep darkening close to contacts. More samples reduce
 noise at higher GPU cost. Set active to false to bypass the effect.
-Use a single-view Forward+ camera with MSAA disabled. The effect appends
+Use a single-view Forward+ camera. Starting with 0.2.1, 3D MSAA switches
+the effect to the final resolved image after transparency. This keeps the
+lighting visible at 2x, 4x and 8x, but transparent surfaces can pick up lighting
+from the opaque depth behind them. Reflections and AO can affect nameplates,
+water and particles. GI and reflection rays can also sample their colors. With MSAA off, lighting runs before
+transparency. Keep MSAA off on older releases. The effect appends
 to the existing camera or world effects and restores the original camera
 compositor on removal. Unsupported devices skip the pass.
 
@@ -226,7 +231,7 @@ freezes the pattern. Four RGBA16F history textures require 32 bytes per pixel
 at trace resolution, plus 8 bytes for the unfiltered result. Half
 resolution reduces this working set by 75%.
 
-This post-opaque pass multiplies the already-lit scene color, so shadows
+This pass multiplies the already-lit scene color, so shadows
 can also dim ambient light, other lights and emission. It does not replace
 the directional light calculation inside Forward+. Moving objects have no
 per-object motion vectors and can show residual trails. Keep transparent
@@ -295,6 +300,11 @@ godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --half
 godot --render-thread separate --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --half
 godot --rendering-driver vulkan --script tests/caldera.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/ao.gd -- --require-rt --msaa=4
+godot --rendering-driver vulkan --script tests/gi.gd -- --require-rt --msaa=4 --half
+godot --rendering-driver vulkan --script tests/sun.gd -- --require-rt --msaa=4 --half
+godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --msaa=4 --half
+godot --render-thread separate --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --msaa=4 --half
 godot --rendering-driver vulkan --script tests/ao_benchmark.gd
 ```
 

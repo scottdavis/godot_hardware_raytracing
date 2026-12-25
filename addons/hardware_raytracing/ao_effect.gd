@@ -64,6 +64,9 @@ func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vecto
 	_frame = frame
 	_params = params
 
+func reset_history() -> void:
+	_valid = false
+
 func invalidate() -> void:
 	_frame = null
 	_scene = null

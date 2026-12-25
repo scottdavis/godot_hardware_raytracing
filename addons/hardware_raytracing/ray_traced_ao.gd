@@ -40,6 +40,7 @@ extends Node
 @export_range(0.0, 0.95) var history_weight := 0.85
 
 const Effect = preload("res://addons/hardware_raytracing/ao_effect.gd")
+var _last_msaa := -1
 var _warned_materials := false
 var _geometry: RefCounted
 var _effect: Effect
@@ -90,13 +91,29 @@ func _ready() -> void:
 	if source:
 		effects.assign(source.compositor_effects)
 	_effect = Effect.new()
+	_last_msaa = -1
+	_update_stage()
 	effects.append(_effect)
 	_attached.compositor_effects = effects
 	_camera.compositor = _attached
 	process_priority = 100
 	_process(0.0)
 
+# Forward+ resolves MSAA color again after transparency, overwriting changes
+# to the earlier resolved image. Leave non-MSAA scenes on opaque color.
+func _update_stage() -> void:
+	var msaa := get_viewport().msaa_3d
+	if msaa == _last_msaa:
+		return
+	_last_msaa = msaa
+	if msaa == Viewport.MSAA_DISABLED:
+		_effect.effect_callback_type = CompositorEffect.EFFECT_CALLBACK_TYPE_POST_OPAQUE
+	else:
+		_effect.effect_callback_type = CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
+	RenderingServer.call_on_render_thread(_effect.reset_history)
+
 func _process(_delta: float) -> void:
+	_update_stage()
 	var light := Vector4.ZERO
 	if is_instance_valid(sun) and sun.is_inside_tree() and sun.is_visible_in_tree() and sun.light_energy > 0:
 		var direction := sun.global_basis.z.normalized()
