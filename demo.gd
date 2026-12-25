@@ -24,7 +24,7 @@ func _ready() -> void:
 	material.shader = preload("res://depth.gdshader")
 	preview.material = material
 	add_child(preview)
-	add_label("RAY QUERY LAB     /     LIVE DEPTH", Vector2(22, 18), Color("5ff0d7"))
+	add_label("Distance from camera     /     Mint is near, purple is far, navy is empty", Vector2(22, 18), Color("5ff0d7"))
 	status = add_label("", Vector2(22, 46), Color.WHITE)
 	if not rt.is_supported():
 		status.text = "Hardware ray queries unavailable. Use Vulkan Forward+."
@@ -76,5 +76,5 @@ func _process(delta: float) -> void:
 	else:
 		texture.update(image)
 	var stats: PackedInt64Array = rt.cache_stats()
-	status.text = "%d × %d     /     Pipeline %d     BLAS %d     TLAS %d     Output %d" % [
+	status.text = "%d × %d     /     Builds     Shader %d     Mesh %d     Scene %d     Buffer %d" % [
 		SIZE, SIZE, stats[0], stats[1], stats[2], stats[3]]

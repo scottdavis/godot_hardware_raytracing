@@ -27,6 +27,7 @@ struct InstanceKey {
 
 struct GpuState {
     rd: Option<Gd<RenderingDevice>>,
+    owns_device: bool,
     shader: Rid,
     pipeline: Rid,
     blases: HashMap<i64, BlasEntry>,
@@ -70,8 +71,13 @@ impl GpuState {
             rd.free();
             return Err("Compute pipeline creation failed".into());
         }
-        Ok(Self {
+        Ok(Self::with_device(rd, shader, pipeline, true))
+    }
+
+    fn with_device(rd: Gd<RenderingDevice>, shader: Rid, pipeline: Rid, owns_device: bool) -> Self {
+        Self {
             rd: Some(rd),
+            owns_device,
             shader,
             pipeline,
             blases: HashMap::new(),
@@ -82,7 +88,7 @@ impl GpuState {
             output: None,
             output_bytes: 0,
             uniform_set: None,
-        })
+        }
     }
 
     fn rd_mut(&mut self) -> &mut Gd<RenderingDevice> {
@@ -170,7 +176,9 @@ impl Drop for GpuState {
         if self.shader.is_valid() {
             rd.free_rid(self.shader);
         }
-        rd.free();
+        if self.owns_device {
+            rd.free();
+        }
     }
 }
 
@@ -262,8 +270,6 @@ impl Cache {
             empty.fill(-1.0);
             return Ok(empty);
         }
-        let instance_count =
-            u32::try_from(active.len()).map_err(|_| "Too many instances".to_string())?;
         if self.gpu.is_none() {
             self.gpu = Some(GpuState::new()?);
             self.stats[0] += 1;
@@ -286,12 +292,84 @@ impl Cache {
             self.stats[3] += 1;
         }
 
+        let tlas = self.update_scene(&active)?;
+        let gpu = self.gpu.as_mut().expect("GPU initialized");
+        let output = gpu.output.expect("Output buffer valid");
+        let has_valid_set = match gpu.uniform_set {
+            Some(set) => gpu.rd_mut().uniform_set_is_valid(set),
+            None => false,
+        };
+        if !has_valid_set {
+            gpu.uniform_set = None;
+            let mut scene = RdUniform::new_gd();
+            scene.set_uniform_type(UniformType::ACCELERATION_STRUCTURE);
+            scene.set_binding(0);
+            scene.add_id(tlas);
+            let mut result = RdUniform::new_gd();
+            result.set_uniform_type(UniformType::STORAGE_BUFFER);
+            result.set_binding(1);
+            result.add_id(output);
+            let shader = gpu.shader;
+            let set = gpu
+                .rd_mut()
+                .uniform_set_create(&array![&scene, &result], shader, 0);
+            if !set.is_valid() {
+                return Err("Uniform set creation failed".into());
+            }
+            gpu.uniform_set = Some(set);
+        }
+        let set = gpu.uniform_set.expect("Uniform set valid");
+        let pipeline = gpu.pipeline;
+
+        let view = PackedFloat32Array::from(&[origin.x, origin.y, origin.z, span]).to_byte_array();
+        {
+            let rd = gpu.rd_mut();
+            let list = rd.compute_list_begin();
+            rd.compute_list_bind_compute_pipeline(list, pipeline);
+            rd.compute_list_bind_uniform_set(list, set, 0);
+            rd.compute_list_set_push_constant(list, &view, 16);
+            rd.compute_list_dispatch(list, size / 8, size / 8, 1);
+            rd.compute_list_end();
+            rd.submit();
+            rd.sync();
+        }
+
+        let data = gpu.rd_mut().buffer_get_data(output);
+        if data.len() != byte_len as usize {
+            return Err("Incomplete depth buffer".into());
+        }
+        Ok(data.to_float32_array())
+    }
+}
+
+impl Cache {
+    // The compositor borrows the global device. Only the depth probe owns a
+    // local device and may submit, synchronize or read buffers back.
+    pub fn render_scene(
+        &mut self,
+        rd: Gd<RenderingDevice>,
+        active: &[crate::Instance],
+    ) -> Result<Rid, String> {
+        if self.gpu.is_none() {
+            self.gpu = Some(GpuState::with_device(rd, Rid::Invalid, Rid::Invalid, false));
+        }
+        if active.is_empty() {
+            self.gpu.as_mut().unwrap().evict_all_blases();
+            return Ok(Rid::Invalid);
+        }
+        self.update_scene(active)
+    }
+
+    fn update_scene(&mut self, active: &[crate::Instance]) -> Result<Rid, String> {
+        let instance_count =
+            u32::try_from(active.len()).map_err(|_| "Too many instances".to_string())?;
+        let gpu = self.gpu.as_mut().expect("GPU initialized");
         let mut active_ids = HashSet::with_capacity(active.len());
         let mut retired_blases: Vec<(Rid, Rid)> = Vec::new();
         let mut scene_instances: Vec<(Rid, Transform3D)> = Vec::with_capacity(active.len());
         let mut current_scene: Vec<InstanceKey> = Vec::with_capacity(active.len());
 
-        for (id, transform, faces) in &active {
+        for (id, transform, faces) in active {
             if active_ids.insert(*id) {
                 let needs_build = gpu.blases.get(id).is_none_or(|entry| {
                     // Packed arrays share storage until modified. Compare contents only
@@ -372,54 +450,10 @@ impl Cache {
         }
 
         let tlas = gpu.tlas.expect("TLAS valid");
-        let output = gpu.output.expect("Output buffer valid");
-        let has_valid_set = match gpu.uniform_set {
-            Some(set) => gpu.rd_mut().uniform_set_is_valid(set),
-            None => false,
-        };
-        if !has_valid_set {
-            gpu.uniform_set = None;
-            let mut scene = RdUniform::new_gd();
-            scene.set_uniform_type(UniformType::ACCELERATION_STRUCTURE);
-            scene.set_binding(0);
-            scene.add_id(tlas);
-            let mut result = RdUniform::new_gd();
-            result.set_uniform_type(UniformType::STORAGE_BUFFER);
-            result.set_binding(1);
-            result.add_id(output);
-            let shader = gpu.shader;
-            let set = gpu
-                .rd_mut()
-                .uniform_set_create(&array![&scene, &result], shader, 0);
-            if !set.is_valid() {
-                gpu.free_retired_blases(&mut retired_blases);
-                return Err("Uniform set creation failed".into());
-            }
-            gpu.uniform_set = Some(set);
-        }
-        let set = gpu.uniform_set.expect("Uniform set valid");
-        let pipeline = gpu.pipeline;
 
-        let view = PackedFloat32Array::from(&[origin.x, origin.y, origin.z, span]).to_byte_array();
-        {
-            let rd = gpu.rd_mut();
-            let list = rd.compute_list_begin();
-            rd.compute_list_bind_compute_pipeline(list, pipeline);
-            rd.compute_list_bind_uniform_set(list, set, 0);
-            rd.compute_list_set_push_constant(list, &view, 16);
-            rd.compute_list_dispatch(list, size / 8, size / 8, 1);
-            rd.compute_list_end();
-            rd.submit();
-            rd.sync();
-        }
-
+        // RenderingDevice defers actual destruction until pending frames finish.
         gpu.free_retired_blases(&mut retired_blases);
         gpu.evict_stale_blases(&active_ids);
-
-        let data = gpu.rd_mut().buffer_get_data(output);
-        if data.len() != byte_len as usize {
-            return Err("Incomplete depth buffer".into());
-        }
-        Ok(data.to_float32_array())
+        Ok(tlas)
     }
 }

@@ -1,0 +1,738 @@
+extends Node3D
+
+const RAY_TRACED_AO_SCRIPT: GDScript = preload("res://addons/hardware_raytracing/ray_traced_ao.gd")
+
+const DEFAULT_ORBIT_TARGET: Vector3 = Vector3(0.0, 0.95, -0.35)
+const DEFAULT_ORBIT_YAW: float = 0.56
+const DEFAULT_ORBIT_PITCH: float = -0.38
+const DEFAULT_ORBIT_DISTANCE: float = 10.4
+const MIN_ORBIT_DISTANCE: float = 3.8
+const MAX_ORBIT_DISTANCE: float = 16.0
+const MIN_ORBIT_PITCH: float = -1.25
+const MAX_ORBIT_PITCH: float = -0.10
+
+const ORB_RADIUS: float = 0.30
+const ORB_TRACK_CENTER: Vector3 = Vector3(0.20, 0.30, 1.72)
+const ORB_TRACK_RX: float = 1.60
+const ORB_TRACK_RZ: float = 0.52
+const ORB_ANGULAR_SPEED: float = 0.62
+
+const HOVER_PEDESTAL_TOP_Y: float = 0.14
+const HOVER_CUBE_HALF: float = 0.21
+const HOVER_BASE_POS: Vector3 = Vector3(-2.38, 0.0, 1.55)
+
+@onready var _camera: Camera3D = $Camera3D
+@onready var _scene_root: Node3D = $SceneRoot
+@onready var _world_env: WorldEnvironment = $WorldEnvironment
+
+var _ao: Node = null
+var _ao_supported: bool = false
+var _ao_active: bool = true
+var _ao_radius: float = 1.20
+var _ao_strength: float = 0.85
+var _ao_samples: int = 8
+
+var _motion_paused: bool = false
+var _motion_time: float = 0.0
+
+var _orbit_yaw: float = DEFAULT_ORBIT_YAW
+var _orbit_pitch: float = DEFAULT_ORBIT_PITCH
+var _orbit_distance: float = DEFAULT_ORBIT_DISTANCE
+var _orbit_dragging: bool = false
+
+var _rolling_orb: MeshInstance3D = null
+var _orb_prev_pos: Vector3 = Vector3.ZERO
+var _hover_block: Node3D = null
+
+var _ao_button: Button = null
+var _pause_button: Button = null
+var _radius_slider: HSlider = null
+var _radius_value: Label = null
+var _strength_slider: HSlider = null
+var _strength_value: Label = null
+var _samples_slider: HSlider = null
+var _samples_value: Label = null
+var _status_notice: Label = null
+var _fps_label: Label = null
+var _fps_accum: float = 0.0
+
+var _mat_travertine: StandardMaterial3D = null
+var _mat_plaster: StandardMaterial3D = null
+var _mat_sandstone: StandardMaterial3D = null
+var _mat_terracotta: StandardMaterial3D = null
+var _mat_slate: StandardMaterial3D = null
+var _mat_cerulean: StandardMaterial3D = null
+var _mat_mist: StandardMaterial3D = null
+var _mat_brass: StandardMaterial3D = null
+
+
+func _ready() -> void:
+	_configure_rendering()
+	_create_materials()
+	_build_scene()
+	_update_camera_transform()
+	_setup_ray_traced_ao()
+	_build_hud()
+	_sync_hud_state()
+
+
+func _configure_rendering() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null:
+		vp.msaa_3d = Viewport.MSAA_DISABLED
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	if _world_env != null and _world_env.environment != null:
+		var env: Environment = _world_env.environment
+		env.ssao_enabled = false
+		env.ssil_enabled = false
+		env.sdfgi_enabled = false
+		env.ssr_enabled = false
+		env.glow_enabled = false
+
+
+func _create_materials() -> void:
+	_mat_travertine = _make_material(Color(0.86, 0.82, 0.76), 0.88, 0.0)
+	_mat_plaster = _make_material(Color(0.91, 0.87, 0.81), 0.92, 0.0)
+	_mat_sandstone = _make_material(Color(0.83, 0.72, 0.58), 0.85, 0.0)
+	_mat_terracotta = _make_material(Color(0.75, 0.44, 0.31), 0.82, 0.0)
+	_mat_slate = _make_material(Color(0.39, 0.48, 0.59), 0.84, 0.0)
+	_mat_cerulean = _make_material(Color(0.28, 0.40, 0.54), 0.76, 0.05)
+	_mat_mist = _make_material(Color(0.76, 0.81, 0.86), 0.80, 0.0)
+	_mat_brass = _make_material(Color(0.80, 0.65, 0.40), 0.42, 0.35)
+
+
+func _make_material(albedo: Color, roughness: float, metallic: float) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = albedo
+	mat.roughness = roughness
+	mat.metallic = metallic
+	return mat
+
+
+func _build_scene() -> void:
+	_build_courtyard_floor()
+	_build_back_pavilion()
+	_build_left_stairs()
+	_build_central_dais_and_sculptures()
+	_build_right_fin_screen()
+	_build_moving_elements()
+
+
+func _build_courtyard_floor() -> void:
+	# Main solid floor slab (top surface sits strictly at Y = 0.0).
+	_add_box(_scene_root, "FloorSlab", Vector3(18.0, 0.40, 18.0), Vector3(0.0, -0.20, 0.0), _mat_travertine)
+
+	# Low perimeter apron curbs framing the courtyard with crisp reveal seams.
+	var curb_mesh_wide: BoxMesh = _make_box_mesh(Vector3(3.40, 0.035, 0.82))
+	_add_mesh(_scene_root, "ApronFrontLeft", curb_mesh_wide, Vector3(-1.80, 0.0175, 3.05), _mat_plaster)
+	_add_mesh(_scene_root, "ApronFrontRight", curb_mesh_wide, Vector3(1.80, 0.0175, 3.05), _mat_plaster)
+
+	var curb_mesh_side: BoxMesh = _make_box_mesh(Vector3(0.75, 0.035, 4.40))
+	_add_mesh(_scene_root, "ApronSideRight", curb_mesh_side, Vector3(3.85, 0.0175, 0.30), _mat_mist)
+
+
+func _build_back_pavilion() -> void:
+	var pavilion: Node3D = Node3D.new()
+	pavilion.name = "BackPavilion"
+	_scene_root.add_child(pavilion)
+
+	# Rear continuous architectural wall (front face at Z = -2.85).
+	_add_box(pavilion, "RearWall", Vector3(7.60, 3.30, 0.40), Vector3(0.0, 1.65, -3.05), _mat_plaster)
+	# Subtle parapet coping cap along the top edge.
+	_add_box(pavilion, "RearParapet", Vector3(7.76, 0.12, 0.50), Vector3(0.0, 3.36, -3.05), _mat_travertine)
+
+	# Deep recessed cool-slate alcove framed by two thick piers and an upper lintel.
+	_add_box(pavilion, "AlcoveBackPanel", Vector3(1.90, 2.50, 0.08), Vector3(-1.20, 1.25, -2.81), _mat_slate)
+	var pier_mesh: BoxMesh = _make_box_mesh(Vector3(0.60, 3.30, 0.85))
+	_add_mesh(pavilion, "AlcovePierLeft", pier_mesh, Vector3(-2.45, 1.65, -2.425), _mat_travertine)
+	_add_mesh(pavilion, "AlcovePierRight", pier_mesh, Vector3(0.05, 1.65, -2.425), _mat_travertine)
+	_add_box(pavilion, "AlcoveLintel", Vector3(1.90, 0.80, 0.85), Vector3(-1.20, 2.90, -2.425), _mat_travertine)
+
+	# Interior alcove stepped plinth and sandstone cylindrical vessel.
+	_add_box(pavilion, "AlcovePlinth", Vector3(1.05, 0.24, 0.68), Vector3(-1.20, 0.12, -2.42), _mat_mist)
+	var vessel_mesh: CylinderMesh = _make_cylinder_mesh(0.28, 0.28, 1.12, 20)
+	_add_mesh(pavilion, "AlcoveCylinder", vessel_mesh, Vector3(-1.20, 0.24 + 0.56, -2.44), _mat_sandstone)
+	var vessel_cap: CylinderMesh = _make_cylinder_mesh(0.32, 0.32, 0.10, 20)
+	_add_mesh(pavilion, "AlcoveCylinderCap", vessel_cap, Vector3(-1.20, 0.24 + 1.12 + 0.05, -2.44), _mat_terracotta)
+
+	# Right colonnade portico: raised floor, three classical-minimal columns, and overhanging roof beam.
+	_add_box(pavilion, "PorticoFloor", Vector3(3.40, 0.14, 1.35), Vector3(2.05, 0.07, -2.22), _mat_travertine)
+
+	var col_base_mesh: BoxMesh = _make_box_mesh(Vector3(0.52, 0.16, 0.52))
+	var col_shaft_mesh: CylinderMesh = _make_cylinder_mesh(0.19, 0.20, 2.18, 20)
+	var col_cap_mesh: BoxMesh = _make_box_mesh(Vector3(0.50, 0.14, 0.50))
+	var col_x_positions: Array[float] = [0.95, 1.98, 3.02]
+	for i: int in range(col_x_positions.size()):
+		var cx: float = col_x_positions[i]
+		var cz: float = -1.80
+		_add_mesh(pavilion, "ColumnBase_%d" % i, col_base_mesh, Vector3(cx, 0.14 + 0.08, cz), _mat_sandstone)
+		_add_mesh(pavilion, "ColumnShaft_%d" % i, col_shaft_mesh, Vector3(cx, 0.30 + 1.09, cz), _mat_plaster)
+		_add_mesh(pavilion, "ColumnCap_%d" % i, col_cap_mesh, Vector3(cx, 2.48 + 0.07, cz), _mat_sandstone)
+
+	# Overhanging entablature beam bridging the three columns back to the rear wall.
+	_add_box(pavilion, "PorticoEntablature", Vector3(3.45, 0.68, 1.48), Vector3(2.05, 2.62 + 0.34, -2.30), _mat_travertine)
+
+
+func _build_left_stairs() -> void:
+	var stairs: Node3D = Node3D.new()
+	stairs.name = "LeftStairs"
+	_scene_root.add_child(stairs)
+
+	# Four ascending travertine steps tucked against a cool-slate cheek wall.
+	var step_depths: Array[float] = [2.20, 1.72, 1.24, 0.76]
+	var step_height: float = 0.22
+	var back_z: float = -1.60
+	for i: int in range(step_depths.size()):
+		var depth: float = step_depths[i]
+		var center_z: float = back_z + depth * 0.5
+		var center_y: float = float(i) * step_height + step_height * 0.5
+		var mat: StandardMaterial3D = _mat_travertine if (i % 2 == 0) else _mat_plaster
+		_add_box(stairs, "Step_%d" % i, Vector3(1.40, step_height, depth), Vector3(-2.75, center_y, center_z), mat)
+
+	# Flanking cool-slate cheek wall creating sharp riser/wall interior corners.
+	_add_box(stairs, "CheekWall", Vector3(0.32, 1.48, 2.35), Vector3(-3.61, 0.74, -0.52), _mat_slate)
+
+	# Miniature terracotta trilithon portal resting on the top landing (Y = 0.88).
+	var landing_y: float = 0.88
+	var mini_pier: BoxMesh = _make_box_mesh(Vector3(0.24, 0.68, 0.28))
+	_add_mesh(stairs, "PortalPierLeft", mini_pier, Vector3(-3.04, landing_y + 0.34, -1.24), _mat_terracotta)
+	_add_mesh(stairs, "PortalPierRight", mini_pier, Vector3(-2.46, landing_y + 0.34, -1.24), _mat_terracotta)
+	_add_box(stairs, "PortalLintel", Vector3(0.92, 0.18, 0.34), Vector3(-2.75, landing_y + 0.68 + 0.09, -1.24), _mat_sandstone)
+
+
+func _build_central_dais_and_sculptures() -> void:
+	var dais: Node3D = Node3D.new()
+	dais.name = "CentralDais"
+	_scene_root.add_child(dais)
+
+	# Two-tier stepped stone dais (lower top Y = 0.12, upper top Y = 0.26).
+	_add_box(dais, "DaisLower", Vector3(2.90, 0.12, 2.30), Vector3(0.0, 0.06, -0.35), _mat_mist)
+	_add_box(dais, "DaisUpper", Vector3(2.46, 0.14, 1.88), Vector3(0.0, 0.19, -0.35), _mat_plaster)
+
+	var top_y: float = 0.26
+
+	# Hero pale-mist sphere resting directly on the dais.
+	var hero_sphere: SphereMesh = _make_sphere_mesh(0.50, 26, 14)
+	_add_mesh(dais, "HeroSphere", hero_sphere, Vector3(-0.48, top_y + 0.50, -0.18), _mat_mist)
+
+	# Warm terracotta monolithic stele rotated slightly to form a tight wedge crevice with the sphere.
+	var stele: MeshInstance3D = _add_box(
+		dais,
+		"TerracottaStele",
+		Vector3(0.62, 1.48, 0.42),
+		Vector3(0.42, top_y + 0.74, -0.52),
+		_mat_terracotta
+	)
+	stele.rotation_degrees = Vector3(0.0, -18.0, 0.0)
+
+	# Resting slate-blue torus with a nested warm-sandstone drum inside its central cavity.
+	var torus_mesh: TorusMesh = TorusMesh.new()
+	torus_mesh.inner_radius = 0.20
+	torus_mesh.outer_radius = 0.42
+	torus_mesh.rings = 24
+	torus_mesh.ring_segments = 14
+	var torus_tube_r: float = (torus_mesh.outer_radius - torus_mesh.inner_radius) * 0.5
+	_add_mesh(dais, "SlateTorus", torus_mesh, Vector3(0.44, top_y + torus_tube_r, 0.16), _mat_slate)
+
+	var inner_drum: CylinderMesh = _make_cylinder_mesh(0.14, 0.14, 0.42, 18)
+	_add_mesh(dais, "NestedDrum", inner_drum, Vector3(0.44, top_y + 0.21, 0.16), _mat_sandstone)
+
+	# Companion sandstone sphere tucked closely beside the hero sphere.
+	var small_sphere: SphereMesh = _make_sphere_mesh(0.21, 20, 12)
+	_add_mesh(dais, "CompanionSphere", small_sphere, Vector3(-0.96, top_y + 0.21, 0.32), _mat_sandstone)
+
+	# Small brushed-brass accent cube resting near the front-center dais edge.
+	var brass_cube: MeshInstance3D = _add_box(
+		dais,
+		"BrassCube",
+		Vector3(0.26, 0.26, 0.26),
+		Vector3(-0.14, top_y + 0.13, 0.36),
+		_mat_brass
+	)
+	brass_cube.rotation_degrees = Vector3(0.0, 24.0, 0.0)
+
+
+func _build_right_fin_screen() -> void:
+	var screen: Node3D = Node3D.new()
+	screen.name = "RightFinScreen"
+	_scene_root.add_child(screen)
+
+	# Low travertine bench slab (top Y = 0.32).
+	_add_box(screen, "BenchSlab", Vector3(0.82, 0.32, 1.85), Vector3(2.82, 0.16, 0.05), _mat_travertine)
+
+	# Four closely spaced cool-slate vertical fins creating deep ambient-occluded bays.
+	var fin_mesh: BoxMesh = _make_box_mesh(Vector3(0.14, 1.38, 0.56))
+	var fin_z_positions: Array[float] = [-0.68, -0.20, 0.28, 0.76]
+	for i: int in range(fin_z_positions.size()):
+		_add_mesh(screen, "Fin_%d" % i, fin_mesh, Vector3(2.92, 0.32 + 0.69, fin_z_positions[i]), _mat_slate)
+
+	# Sandstone tie-beam capping all four fins.
+	_add_box(screen, "FinTieBeam", Vector3(0.36, 0.14, 1.76), Vector3(2.92, 1.77, 0.04), _mat_sandstone)
+
+
+func _build_moving_elements() -> void:
+	# Moving element 1: Rolling cerulean orb with a thin brass equatorial band.
+	var orb_mesh: SphereMesh = _make_sphere_mesh(ORB_RADIUS, 24, 14)
+	_rolling_orb = _add_mesh(_scene_root, "RollingOrb", orb_mesh, _orb_position_at(0.0), _mat_cerulean)
+	_orb_prev_pos = _rolling_orb.position
+
+	var collar_mesh: TorusMesh = TorusMesh.new()
+	collar_mesh.inner_radius = ORB_RADIUS - 0.015
+	collar_mesh.outer_radius = ORB_RADIUS + 0.014
+	collar_mesh.rings = 24
+	collar_mesh.ring_segments = 10
+	_add_mesh(_rolling_orb, "OrbBrassCollar", collar_mesh, Vector3.ZERO, _mat_brass)
+
+	# Moving element 2: Low pedestal + vertically bobbing warm-terracotta block (shows dynamic height falloff).
+	_add_box(
+		_scene_root,
+		"HoverPedestal",
+		Vector3(0.84, HOVER_PEDESTAL_TOP_Y, 0.84),
+		Vector3(HOVER_BASE_POS.x, HOVER_PEDESTAL_TOP_Y * 0.5, HOVER_BASE_POS.z),
+		_mat_mist
+	)
+
+	_hover_block = Node3D.new()
+	_hover_block.name = "HoverBlock"
+	_scene_root.add_child(_hover_block)
+	_add_box(_hover_block, "HoverCube", Vector3(0.42, 0.42, 0.42), Vector3.ZERO, _mat_terracotta)
+	_add_box(_hover_block, "HoverCap", Vector3(0.30, 0.04, 0.30), Vector3(0.0, 0.23, 0.0), _mat_brass)
+	_update_hover_block(0.0)
+
+
+func _make_box_mesh(size: Vector3) -> BoxMesh:
+	var mesh: BoxMesh = BoxMesh.new()
+	mesh.size = size
+	return mesh
+
+
+func _make_sphere_mesh(radius: float, radial_segments: int, rings: int) -> SphereMesh:
+	var mesh: SphereMesh = SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = radius * 2.0
+	mesh.radial_segments = radial_segments
+	mesh.rings = rings
+	return mesh
+
+
+func _make_cylinder_mesh(top_radius: float, bottom_radius: float, height: float, radial_segments: int) -> CylinderMesh:
+	var mesh: CylinderMesh = CylinderMesh.new()
+	mesh.top_radius = top_radius
+	mesh.bottom_radius = bottom_radius
+	mesh.height = height
+	mesh.radial_segments = radial_segments
+	mesh.rings = 1
+	return mesh
+
+
+func _add_box(parent: Node3D, node_name: String, size: Vector3, pos: Vector3, mat: StandardMaterial3D) -> MeshInstance3D:
+	return _add_mesh(parent, node_name, _make_box_mesh(size), pos, mat)
+
+
+func _add_mesh(parent: Node3D, node_name: String, mesh: Mesh, pos: Vector3, mat: StandardMaterial3D) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+
+func _setup_ray_traced_ao() -> void:
+	var ao_instance: Variant = RAY_TRACED_AO_SCRIPT.new()
+	if not (ao_instance is Node):
+		_ao_supported = false
+		_ao_active = false
+		return
+
+	_ao = ao_instance as Node
+	_ao.set("scene_root", _scene_root)
+	_ao.set("active", _ao_active)
+	_ao.set("radius", _ao_radius)
+	_ao.set("strength", _ao_strength)
+	_ao.set("samples", _ao_samples)
+	_camera.add_child(_ao)
+
+	if _ao.has_method("is_supported"):
+		_ao_supported = bool(_ao.call("is_supported"))
+	else:
+		_ao_supported = false
+
+	if not _ao_supported:
+		_ao_active = false
+		_ao.set("active", false)
+
+
+func _process(delta: float) -> void:
+	if not _motion_paused:
+		_motion_time += delta
+		_update_rolling_orb(_motion_time)
+		_update_hover_block(_motion_time)
+
+	_fps_accum += delta
+	if _fps_accum >= 0.25:
+		_fps_accum = 0.0
+		if _fps_label != null:
+			_fps_label.text = "%d FPS" % Engine.get_frames_per_second()
+
+
+func _orb_position_at(t: float) -> Vector3:
+	var angle: float = t * ORB_ANGULAR_SPEED
+	return Vector3(
+		ORB_TRACK_CENTER.x + cos(angle) * ORB_TRACK_RX,
+		ORB_RADIUS,
+		ORB_TRACK_CENTER.z + sin(angle) * ORB_TRACK_RZ
+	)
+
+
+func _update_rolling_orb(t: float) -> void:
+	if _rolling_orb == null:
+		return
+	var next_pos: Vector3 = _orb_position_at(t)
+	var disp: Vector3 = next_pos - _orb_prev_pos
+	var dist: float = disp.length()
+	if dist > 0.0001:
+		var move_dir: Vector3 = disp / dist
+		var roll_axis: Vector3 = Vector3.UP.cross(move_dir).normalized()
+		if roll_axis.length_squared() > 0.0001:
+			var roll_angle: float = dist / ORB_RADIUS
+			_rolling_orb.basis = Basis(roll_axis, roll_angle) * _rolling_orb.basis
+			_rolling_orb.basis = _rolling_orb.basis.orthonormalized()
+	_rolling_orb.position = next_pos
+	_orb_prev_pos = next_pos
+
+
+func _update_hover_block(t: float) -> void:
+	if _hover_block == null:
+		return
+	# Smooth wave that lingers gently near the pedestal to showcase tight contact shadow darkening.
+	var wave: float = 0.5 - 0.5 * cos(t * 1.15)
+	var clearance: float = lerpf(0.03, 0.54, wave)
+	_hover_block.position = Vector3(
+		HOVER_BASE_POS.x,
+		HOVER_PEDESTAL_TOP_Y + HOVER_CUBE_HALF + clearance,
+		HOVER_BASE_POS.z
+	)
+	_hover_block.rotation = Vector3(0.0, t * 0.45, 0.0)
+
+
+func _update_camera_transform() -> void:
+	if _camera == null:
+		return
+	var cos_pitch: float = cos(_orbit_pitch)
+	var offset: Vector3 = Vector3(
+		_orbit_distance * cos_pitch * sin(_orbit_yaw),
+		_orbit_distance * sin(-_orbit_pitch),
+		_orbit_distance * cos_pitch * cos(_orbit_yaw)
+	)
+	_camera.look_at_from_position(DEFAULT_ORBIT_TARGET + offset, DEFAULT_ORBIT_TARGET, Vector3.UP)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var key_event: InputEventKey = event as InputEventKey
+		if key_event.pressed and not key_event.echo:
+			if key_event.keycode == KEY_SPACE:
+				_toggle_ao()
+				get_viewport().set_input_as_handled()
+			elif key_event.keycode == KEY_P:
+				_toggle_motion()
+				get_viewport().set_input_as_handled()
+			elif key_event.keycode == KEY_R:
+				_reset_camera()
+				get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			_orbit_dragging = mb.pressed
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_orbit_distance = clampf(_orbit_distance * 0.92, MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE)
+			_update_camera_transform()
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_orbit_distance = clampf(_orbit_distance * 1.09, MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE)
+			_update_camera_transform()
+	elif event is InputEventMouseMotion:
+		if _orbit_dragging:
+			var mm: InputEventMouseMotion = event as InputEventMouseMotion
+			if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+				_orbit_dragging = false
+			else:
+				_orbit_yaw -= mm.relative.x * 0.006
+				_orbit_pitch = clampf(_orbit_pitch - mm.relative.y * 0.005, MIN_ORBIT_PITCH, MAX_ORBIT_PITCH)
+				_update_camera_transform()
+
+
+func _toggle_ao() -> void:
+	if not _ao_supported or _ao == null:
+		return
+	_ao_active = not _ao_active
+	_ao.set("active", _ao_active)
+	_sync_hud_state()
+
+
+func _toggle_motion() -> void:
+	_motion_paused = not _motion_paused
+	_sync_hud_state()
+
+
+func _reset_camera() -> void:
+	_orbit_yaw = DEFAULT_ORBIT_YAW
+	_orbit_pitch = DEFAULT_ORBIT_PITCH
+	_orbit_distance = DEFAULT_ORBIT_DISTANCE
+	_update_camera_transform()
+
+
+func _on_radius_changed(value: float) -> void:
+	_ao_radius = clampf(value, 0.20, 3.00)
+	if _ao != null:
+		_ao.set("radius", _ao_radius)
+	if _radius_value != null:
+		_radius_value.text = "%.2fm" % _ao_radius
+
+
+func _on_strength_changed(value: float) -> void:
+	_ao_strength = clampf(value, 0.0, 1.0)
+	if _ao != null:
+		_ao.set("strength", _ao_strength)
+	if _strength_value != null:
+		_strength_value.text = "%.2f" % _ao_strength
+
+
+func _on_samples_changed(value: float) -> void:
+	_ao_samples = clampi(int(roundf(value)), 1, 32)
+	if _ao != null:
+		_ao.set("samples", _ao_samples)
+	if _samples_value != null:
+		_samples_value.text = "%d" % _ao_samples
+
+
+func _build_hud() -> void:
+	var hud: CanvasLayer = CanvasLayer.new()
+	hud.name = "HudLayer"
+	add_child(hud)
+
+	# Top-left compact translucent control card.
+	var card: PanelContainer = PanelContainer.new()
+	card.position = Vector2(14.0, 14.0)
+	card.custom_minimum_size = Vector2(226.0, 0.0)
+	card.add_theme_stylebox_override("panel", _make_glass_style(8, 10, 8))
+	hud.add_child(card)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	card.add_child(vbox)
+
+	# Header row: title + AO toggle badge + Motion toggle badge.
+	var header: HBoxContainer = HBoxContainer.new()
+	header.add_theme_constant_override("separation", 6)
+	vbox.add_child(header)
+
+	var title: Label = Label.new()
+	title.text = "Contact shading"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 13)
+	title.add_theme_color_override("font_color", Color(0.96, 0.94, 0.90))
+	header.add_child(title)
+
+	_ao_button = _make_pill_button("AO ON")
+	_ao_button.pressed.connect(_toggle_ao)
+	header.add_child(_ao_button)
+
+	_pause_button = _make_pill_button("LIVE")
+	_pause_button.pressed.connect(_toggle_motion)
+	header.add_child(_pause_button)
+
+	var divider: ColorRect = ColorRect.new()
+	divider.custom_minimum_size = Vector2(0.0, 1.0)
+	divider.color = Color(1.0, 1.0, 1.0, 0.12)
+	vbox.add_child(divider)
+
+	# Parameter sliders.
+	var r_row: Array[Control] = _add_slider_row(vbox, "Radius", 0.20, 3.00, 0.05, _ao_radius)
+	_radius_slider = r_row[0] as HSlider
+	_radius_value = r_row[1] as Label
+	_radius_slider.value_changed.connect(_on_radius_changed)
+
+	var s_row: Array[Control] = _add_slider_row(vbox, "Strength", 0.0, 1.0, 0.05, _ao_strength)
+	_strength_slider = s_row[0] as HSlider
+	_strength_value = s_row[1] as Label
+	_strength_slider.value_changed.connect(_on_strength_changed)
+
+	var n_row: Array[Control] = _add_slider_row(vbox, "Samples", 1.0, 32.0, 1.0, float(_ao_samples))
+	_samples_slider = n_row[0] as HSlider
+	_samples_value = n_row[1] as Label
+	_samples_slider.value_changed.connect(_on_samples_changed)
+
+	_status_notice = Label.new()
+	_status_notice.text = "Hardware RT AO unsupported on this GPU/driver."
+	_status_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status_notice.add_theme_font_size_override("font_size", 11)
+	_status_notice.add_theme_color_override("font_color", Color(0.95, 0.56, 0.48))
+	_status_notice.visible = false
+	vbox.add_child(_status_notice)
+
+	# Top-right compact FPS pill.
+	var fps_panel: PanelContainer = PanelContainer.new()
+	fps_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	fps_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	fps_panel.offset_left = -84.0
+	fps_panel.offset_top = 14.0
+	fps_panel.offset_right = -14.0
+	fps_panel.offset_bottom = 40.0
+	fps_panel.add_theme_stylebox_override("panel", _make_glass_style(6, 8, 4))
+	hud.add_child(fps_panel)
+
+	_fps_label = Label.new()
+	_fps_label.text = "-- FPS"
+	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_fps_label.add_theme_font_size_override("font_size", 11)
+	_fps_label.add_theme_color_override("font_color", Color(0.86, 0.90, 0.94))
+	fps_panel.add_child(_fps_label)
+
+	# Bottom-center single-line keybind bar.
+	var hint_panel: PanelContainer = PanelContainer.new()
+	hint_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	hint_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	hint_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	hint_panel.offset_left = 0.0
+	hint_panel.offset_right = 0.0
+	hint_panel.offset_top = -40.0
+	hint_panel.offset_bottom = -14.0
+	hint_panel.add_theme_stylebox_override("panel", _make_glass_style(6, 12, 4))
+	hud.add_child(hint_panel)
+
+	var hint: Label = Label.new()
+	hint.text = "Watch the shading under the rolling ball. Press Space to compare.\nSpace  Toggle AO   |   P  Pause   |   Drag  Orbit   |   Scroll  Zoom   |   R  Reset"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color(0.86, 0.88, 0.91, 0.92))
+	hint_panel.add_child(hint)
+
+
+func _add_slider_row(
+	parent: VBoxContainer,
+	caption: String,
+	min_val: float,
+	max_val: float,
+	step_val: float,
+	initial_val: float
+) -> Array[Control]:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	parent.add_child(row)
+
+	var label: Label = Label.new()
+	label.text = caption
+	label.custom_minimum_size = Vector2(54.0, 0.0)
+	label.add_theme_font_size_override("font_size", 11)
+	label.add_theme_color_override("font_color", Color(0.78, 0.81, 0.85))
+	row.add_child(label)
+
+	var slider: HSlider = HSlider.new()
+	slider.min_value = min_val
+	slider.max_value = max_val
+	slider.step = step_val
+	slider.value = initial_val
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.focus_mode = Control.FOCUS_NONE
+	row.add_child(slider)
+
+	var readout: Label = Label.new()
+	readout.custom_minimum_size = Vector2(40.0, 0.0)
+	readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	readout.add_theme_font_size_override("font_size", 11)
+	readout.add_theme_color_override("font_color", Color(0.95, 0.94, 0.90))
+	row.add_child(readout)
+
+	var out: Array[Control] = [slider, readout]
+	return out
+
+
+func _make_glass_style(radius: int, pad_x: int, pad_y: int) -> StyleBoxFlat:
+	var box: StyleBoxFlat = StyleBoxFlat.new()
+	box.bg_color = Color(0.08, 0.10, 0.14, 0.78)
+	box.border_color = Color(1.0, 1.0, 1.0, 0.14)
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(radius)
+	box.content_margin_left = float(pad_x)
+	box.content_margin_right = float(pad_x)
+	box.content_margin_top = float(pad_y)
+	box.content_margin_bottom = float(pad_y)
+	return box
+
+
+func _make_pill_button(caption: String) -> Button:
+	var btn: Button = Button.new()
+	btn.text = caption
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.add_theme_font_size_override("font_size", 10)
+	btn.custom_minimum_size = Vector2(48.0, 20.0)
+	return btn
+
+
+func _style_pill_button(btn: Button, bg: Color, text_color: Color) -> void:
+	var normal: StyleBoxFlat = StyleBoxFlat.new()
+	normal.bg_color = bg
+	normal.set_corner_radius_all(4)
+	normal.content_margin_left = 6.0
+	normal.content_margin_right = 6.0
+	normal.content_margin_top = 2.0
+	normal.content_margin_bottom = 2.0
+
+	var hover: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
+	hover.bg_color = bg.lightened(0.12)
+
+	var pressed: StyleBoxFlat = normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = bg.darkened(0.10)
+
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("disabled", normal)
+	btn.add_theme_color_override("font_color", text_color)
+	btn.add_theme_color_override("font_hover_color", text_color)
+	btn.add_theme_color_override("font_pressed_color", text_color)
+	btn.add_theme_color_override("font_disabled_color", text_color)
+
+
+func _sync_hud_state() -> void:
+	if _radius_value != null:
+		_radius_value.text = "%.2fm" % _ao_radius
+	if _strength_value != null:
+		_strength_value.text = "%.2f" % _ao_strength
+	if _samples_value != null:
+		_samples_value.text = "%d" % _ao_samples
+
+	if _ao_button != null:
+		if not _ao_supported:
+			_ao_button.text = "N/A"
+			_ao_button.disabled = true
+			_style_pill_button(_ao_button, Color(0.45, 0.22, 0.22, 0.85), Color(0.98, 0.82, 0.80))
+		elif _ao_active:
+			_ao_button.text = "AO ON"
+			_ao_button.disabled = false
+			_style_pill_button(_ao_button, Color(0.24, 0.56, 0.52, 0.92), Color(0.97, 0.99, 0.98))
+		else:
+			_ao_button.text = "AO OFF"
+			_ao_button.disabled = false
+			_style_pill_button(_ao_button, Color(0.26, 0.29, 0.34, 0.88), Color(0.80, 0.83, 0.88))
+
+	if _pause_button != null:
+		if _motion_paused:
+			_pause_button.text = "PAUSED"
+			_style_pill_button(_pause_button, Color(0.64, 0.42, 0.26, 0.92), Color(0.99, 0.95, 0.90))
+		else:
+			_pause_button.text = "LIVE"
+			_style_pill_button(_pause_button, Color(0.24, 0.32, 0.42, 0.88), Color(0.88, 0.92, 0.96))
+
+	var sliders_editable: bool = _ao_supported
+	if _radius_slider != null:
+		_radius_slider.editable = sliders_editable
+	if _strength_slider != null:
+		_strength_slider.editable = sliders_editable
+	if _samples_slider != null:
+		_samples_slider.editable = sliders_editable
+	if _status_notice != null:
+		_status_notice.visible = not _ao_supported

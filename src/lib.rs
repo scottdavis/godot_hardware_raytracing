@@ -60,6 +60,38 @@ impl Drop for Snapshot {
     }
 }
 
+type Instance = (i64, Transform3D, PackedVector3Array);
+
+/// Immutable geometry handoff. No live scene nodes cross the thread boundary.
+#[derive(GodotClass)]
+#[class(base=RefCounted, no_init)]
+struct RtFrame {
+    base: Base<RefCounted>,
+    instances: Vec<Instance>,
+}
+
+/// Construct, update and release exclusively on the rendering thread.
+#[derive(GodotClass)]
+#[class(base=RefCounted, init)]
+struct RtRenderScene {
+    base: Base<RefCounted>,
+    cache: query::Cache,
+}
+
+#[godot_api]
+impl RtRenderScene {
+    #[func]
+    fn update_scene(&mut self, rd: Gd<godot::classes::RenderingDevice>, frame: Gd<RtFrame>) -> Rid {
+        match self.cache.render_scene(rd, &frame.bind().instances) {
+            Ok(tlas) => tlas,
+            Err(message) => {
+                godot_warn!("{message}");
+                Rid::Invalid
+            }
+        }
+    }
+}
+
 /// Main-thread capture session. Use one per independently traced scene.
 #[derive(GodotClass)]
 #[class(base=RefCounted, init)]
@@ -106,6 +138,12 @@ impl RtGeometry {
 
 #[godot_api]
 impl RtGeometry {
+    #[func]
+    fn snapshot(&mut self, root: Gd<Node>) -> Gd<RtFrame> {
+        let instances = self.instances(root);
+        Gd::from_init_fn(|base| RtFrame { base, instances })
+    }
+
     #[func]
     fn collect_faces(&mut self, root: Gd<Node>) -> PackedVector3Array {
         let mut vertices = Vec::new();

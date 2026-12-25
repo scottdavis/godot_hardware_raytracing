@@ -1,0 +1,135 @@
+extends CompositorEffect
+
+# All mutable GPU state and frame handoffs live on the rendering thread.
+var _frame: RtFrame
+var _params: Vector4
+var _scene: RtRenderScene
+var _shader := RID()
+var _pipeline := RID()
+var _resolve_shader := RID()
+var _resolve_pipeline := RID()
+var _sampler := RID()
+var _failed := false
+
+func _init() -> void:
+	effect_callback_type = EFFECT_CALLBACK_TYPE_POST_OPAQUE
+	needs_normal_roughness = true
+	access_resolved_color = true
+	access_resolved_depth = true
+
+func receive(frame: RtFrame, params: Vector4) -> void:
+	_frame = frame
+	_params = params
+
+func release() -> void:
+	_frame = null
+	_scene = null
+	var rd := RenderingServer.get_rendering_device()
+	if rd:
+		for rid: RID in [_pipeline, _resolve_pipeline, _shader, _resolve_shader, _sampler]:
+			if rid.is_valid():
+				rd.free_rid(rid)
+	_resolve_shader = RID()
+	_resolve_pipeline = RID()
+	_pipeline = RID()
+	_shader = RID()
+	_sampler = RID()
+
+func _prepare(rd: RenderingDevice) -> bool:
+	var file: RDShaderFile = load("res://addons/hardware_raytracing/ao.glsl")
+	if not file:
+		return false
+	var spirv := file.get_spirv()
+	if not spirv or not spirv.compile_error_compute.is_empty():
+		return false
+	_shader = rd.shader_create_from_spirv(spirv)
+	if not _shader.is_valid():
+		return false
+	_pipeline = rd.compute_pipeline_create(_shader)
+	var resolve: RDShaderFile = load("res://addons/hardware_raytracing/ao_resolve.glsl")
+	if not resolve:
+		return false
+	_resolve_shader = rd.shader_create_from_spirv(resolve.get_spirv())
+	if not _resolve_shader.is_valid():
+		return false
+	_resolve_pipeline = rd.compute_pipeline_create(_resolve_shader)
+	if not _resolve_pipeline.is_valid():
+		return false
+	_sampler = rd.sampler_create(RDSamplerState.new())
+	_scene = RtRenderScene.new()
+	return _pipeline.is_valid() and _sampler.is_valid()
+
+func _uniform(binding: int, kind: RenderingDevice.UniformType, rid: RID) -> RDUniform:
+	var u := RDUniform.new()
+	u.binding = binding
+	u.uniform_type = kind
+	if kind == RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE:
+		u.add_id(_sampler)
+	u.add_id(rid)
+	return u
+
+func _render_callback(_stage: int, data: RenderData) -> void:
+	if not _frame or _failed:
+		return
+	var rd := RenderingServer.get_rendering_device()
+	var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
+	if not rd or not buffers or buffers.get_view_count() != 1:
+		return
+	if not buffers.has_texture(&"forward_clustered", &"normal_roughness"):
+		return
+	var color := buffers.get_color_layer(0)
+	var depth := buffers.get_depth_layer(0)
+	var normals := buffers.get_texture_slice(&"forward_clustered", &"normal_roughness", 0, 0, 1, 1)
+	for texture: RID in [color, depth, normals]:
+		if not rd.texture_is_valid(texture) or rd.texture_get_format(texture).texture_type != RenderingDevice.TEXTURE_TYPE_2D:
+			return
+	if rd.texture_get_format(color).format != RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT:
+		return
+	if not _pipeline.is_valid() and not _prepare(rd):
+		_failed = true
+		push_error("Unable to initialize ray-traced AO")
+		return
+	var tlas := _scene.update_scene(rd, _frame)
+	if not tlas.is_valid():
+		return
+	var size := buffers.get_internal_size()
+	if not buffers.has_texture(&"hardware_rt", &"visibility"):
+		var usage := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+		buffers.create_texture(&"hardware_rt", &"visibility", RenderingDevice.DATA_FORMAT_R16_SFLOAT,
+			usage, RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
+	var visibility := buffers.get_texture(&"hardware_rt", &"visibility")
+	if not rd.texture_is_valid(visibility) or rd.texture_get_format(visibility).texture_type != RenderingDevice.TEXTURE_TYPE_2D:
+		return
+	var uniforms: Array[RDUniform] = [
+		_uniform(0, RenderingDevice.UNIFORM_TYPE_ACCELERATION_STRUCTURE, tlas),
+		_uniform(1, RenderingDevice.UNIFORM_TYPE_IMAGE, visibility),
+		_uniform(2, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, depth),
+		_uniform(3, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, normals),
+	]
+	var bindings := UniformSetCacheRD.get_cache(_shader, 0, uniforms)
+	if not bindings.is_valid() or not rd.uniform_set_is_valid(bindings):
+		return
+	uniforms[0] = _uniform(0, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, visibility)
+	uniforms[1] = _uniform(1, RenderingDevice.UNIFORM_TYPE_IMAGE, color)
+	var resolve := UniformSetCacheRD.get_cache(_resolve_shader, 0, uniforms)
+	if not resolve.is_valid() or not rd.uniform_set_is_valid(resolve):
+		return
+	var scene_data := data.get_render_scene_data()
+	var inv := scene_data.get_cam_projection().inverse()
+	var cam := scene_data.get_cam_transform()
+	var values := PackedFloat32Array()
+	for v: Vector4 in [inv.x, inv.y, inv.z, inv.w,
+			Vector4(cam.basis.x.x, cam.basis.x.y, cam.basis.x.z, cam.origin.x),
+			Vector4(cam.basis.y.x, cam.basis.y.y, cam.basis.y.z, cam.origin.y),
+			Vector4(cam.basis.z.x, cam.basis.z.y, cam.basis.z.z, cam.origin.z), _params]:
+		values.append_array(PackedFloat32Array([v.x, v.y, v.z, v.w]))
+	var list := rd.compute_list_begin()
+	rd.compute_list_bind_compute_pipeline(list, _pipeline)
+	rd.compute_list_bind_uniform_set(list, bindings, 0)
+	rd.compute_list_set_push_constant(list, values.to_byte_array(), 128)
+	rd.compute_list_dispatch(list, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)
+	rd.compute_list_add_barrier(list)
+	rd.compute_list_bind_compute_pipeline(list, _resolve_pipeline)
+	rd.compute_list_bind_uniform_set(list, resolve, 0)
+	rd.compute_list_dispatch(list, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)
+	rd.compute_list_end()

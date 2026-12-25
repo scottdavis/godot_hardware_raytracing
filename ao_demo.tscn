@@ -1,0 +1,57 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://ao_demo.gd" id="1"]
+
+[sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
+sky_top_color = Color(0.47, 0.65, 0.86, 1)
+sky_horizon_color = Color(0.86, 0.88, 0.91, 1)
+ground_bottom_color = Color(0.58, 0.56, 0.53, 1)
+ground_horizon_color = Color(0.83, 0.81, 0.77, 1)
+sun_angle_max = 28.0
+
+[sub_resource type="Sky" id="sky"]
+sky_material = SubResource("sky_mat")
+
+[sub_resource type="Environment" id="env"]
+background_mode = 2
+sky = SubResource("sky")
+ambient_light_source = 3
+ambient_light_color = Color(0.93, 0.95, 0.99, 1)
+ambient_light_sky_contribution = 0.85
+ambient_light_energy = 1.15
+tonemap_mode = 2
+tonemap_white = 6.0
+ssr_enabled = false
+ssao_enabled = false
+ssil_enabled = false
+sdfgi_enabled = false
+glow_enabled = false
+
+[node name="AoDemo" type="Node3D"]
+script = ExtResource("1")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="KeyLight" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.733, -0.663, 0)
+light_color = Color(1, 0.965, 0.91, 1)
+light_energy = 0.9
+shadow_enabled = true
+shadow_bias = 0.03
+shadow_blur = 2.0
+directional_shadow_max_distance = 30.0
+
+[node name="FillLight" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.52, 2.35, 0)
+light_color = Color(0.76, 0.86, 1, 1)
+light_energy = 0.28
+shadow_enabled = false
+
+[node name="Camera3D" type="Camera3D" parent="."]
+position = Vector3(4.24, 4.14, 6.42)
+fov = 40.0
+near = 0.1
+far = 80.0
+
+[node name="SceneRoot" type="Node3D" parent="."]

@@ -1,9 +1,9 @@
 # Godot Hardware Ray Tracing
 
-A Rust GDExtension for Godot 4.8 with persistent hardware ray queries.
-Run the project to see an animated torus and sphere colored by distance.
-Press Space to freeze motion, drag to pan, scroll to zoom and press R to
-reset. Watch the build counters while moving the view with motion paused.
+A Rust GDExtension and Forward+ compositor effect for Godot 4.8.
+Run the project and look at the floor beside the objects. Press Space to
+toggle ray-traced ambient occlusion (AO). Press P to freeze the animation
+and compare the same view. Contact areas should darken when AO is on.
 
 ## Build and run
 
@@ -29,7 +29,41 @@ The native binaries are local build products. Copy the built
 `addons/hardware_raytracing` directory into a project and reopen it.
 Godot registers the extension automatically. There is no editor toggle.
 
-## Capture from GDScript
+## Add AO to a camera
+
+Attach a RayTracedAO node to a Camera3D and set its scene_root to a small
+subtree of opaque MeshInstance3D nodes. Alternatively, create it at runtime.
+
+```gdscript
+var ao := RayTracedAO.new()
+ao.scene_root = self
+ao.radius = 1.5
+ao.strength = 0.85
+ao.samples = 8
+$Camera3D.add_child(ao)
+```
+
+Radius and bias use world units. Increase bias for self-shadow artifacts,
+or lower radius to keep darkening close to contacts. More samples reduce
+noise at higher GPU cost. Set active to false to bypass the effect.
+Use a single-view Forward+ camera with MSAA disabled. The effect appends
+to the existing camera or world effects and restores the original camera
+compositor on removal. Unsupported devices skip the pass.
+
+The main thread snapshots visible mesh instances. The render thread reuses
+the Rust acceleration structure cache and traces against world-space geometry.
+A 5x5 depth and normal guided filter smooths visibility before applying it
+to opaque color on the GPU. This can darken direct light and emission too. It is a prototype
+without temporal filtering, alpha testing, skinning or view-layer filtering.
+Keep transparent geometry outside the traced subtree.
+
+## Depth diagnostic
+
+Open demo.tscn separately for the orthographic distance viewer. Mint indicates
+near surfaces, purple indicates far surfaces and navy means a miss. Space
+pauses motion, drag pans, the wheel zooms and R resets. The counters show
+GPU resource builds, which should stay constant during a paused pan.
+
 
 Call on the main thread after the nodes have entered the tree.
 
@@ -74,6 +108,7 @@ godot --headless --script tests/probe.gd
 godot --rendering-driver vulkan --script tests/probe.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/cache_probe.gd -- --require-rt
 godot --rendering-driver vulkan --script tests/live.gd
+godot --rendering-driver vulkan --script tests/ao.gd -- --require-rt
 ```
 
 The headless checks exercise scene collection, edits and listener cleanup.
