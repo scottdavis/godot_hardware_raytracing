@@ -1,54 +1,88 @@
 <!doctype html>
 <html lang="en">
-<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Obsidian Caldera · Godot Hardware Ray Tracing</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Obsidian Caldera · Interactive lighting comparison</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#101117;color:#faf5ed;font:16px/1.5 system-ui,sans-serif}
-main{width:min(1120px,94vw);margin:32px auto 64px}a{color:#ffae76}nav{display:flex;justify-content:space-between;gap:12px;font-size:14px}
-h1{font-size:clamp(30px,5vw,58px);letter-spacing:-.04em;margin:.55em 0 0}
-h2{margin:1.5em 0 0}p{color:#c9c9d3;max-width:76ch}
-video,figure{display:block;width:100%;margin:20px 0;border-radius:12px;overflow:hidden;background:#1d1f2d}
-figure{position:relative;aspect-ratio:790/530;--cut:50%}
-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:bottom right}
-figure.wide{aspect-ratio:16/9}figure:not(.wide) img{width:243.04%;height:203.78%;inset:auto 0 0 auto}
-.layer{position:absolute;inset:0;clip-path:inset(0 0 0 var(--cut))}
-label,button{font:600 14px system-ui;color:inherit;background:#1c1d28;border:1px solid #434555;border-radius:9px;padding:8px 14px}
-button{cursor:pointer}button[aria-pressed=true]{border-color:#ffae76;color:#ffae76}
-label{position:absolute;top:10px;left:10px;background:#101117df;pointer-events:none}
-label+label{left:auto;right:10px}input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
-figure:focus-within{outline:3px solid #ffae76}
-i{position:absolute;left:var(--cut);height:100%;border-left:2px solid white;pointer-events:none}
-i:before{content:"↔";position:absolute;top:50%;transform:translate(-50%,-50%);background:white;color:#171721;font:700 24px/40px system-ui;text-align:center;width:40px;border-radius:50%}
+*{box-sizing:border-box}
+body{margin:0;background:#101115;color:#f9f4ec;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1200px,94vw);margin:24px auto 64px}
+a{color:#ffc69e;text-decoration:none}a:hover{text-decoration:underline}
+nav,header,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+nav{font-size:14px;border-bottom:1px solid #36363c;padding-bottom:16px}
+nav strong{letter-spacing:.12em;font-size:12px;color:#ffae76;margin-right:auto}
+h1,h2{font-weight:600;line-height:1.18;letter-spacing:-.045em;margin:0}
+h1{font-size:clamp(29px,4vw,50px)}header{margin:24px 0 18px}
+h2{font-size:32px;margin:42px 0 12px}
+p,footer{color:#bdbec8;font-size:14px}
+button{font:600 14px system-ui;color:#d9dae3;background:#1c1d23;border:1px solid #44444d;border-radius:7px;padding:9px 13px;cursor:pointer}
+button:hover{background:#303038}button[aria-pressed=true]{background:#ffb07a;color:#29180e;border-color:#ffb07a}
+section{display:flex;gap:6px;flex-wrap:wrap}
+video,figure{display:block;width:100%;aspect-ratio:16/9;margin:0 0 14px;border-radius:12px;overflow:hidden;background:#171821}
+figure{position:relative;--cut:50%;cursor:ew-resize;touch-action:pan-y;user-select:none}
+img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#after{clip-path:inset(0 0 0 var(--cut))}
+span{position:absolute;top:4%;left:2%;background:#101117de;color:#fff7ed;padding:6px 10px;border-radius:5px;font-size:clamp(11px,1.3vw,15px);font-weight:600;pointer-events:none}
+span+span{left:auto;right:2%}
+figure:focus-visible{outline:3px solid #ffae76}
+i{position:absolute;left:var(--cut);height:100%;width:2px;background:#fff7ed;box-shadow:0 0 6px #0008;pointer-events:none}
+i:before{content:"↔";position:absolute;top:50%;transform:translate(-48%,-50%);background:#fff7ed;color:#171721;font:700 23px/38px system-ui;text-align:center;width:38px;border-radius:50%;box-shadow:0 2px 8px #0007}
+footer{border-bottom:1px solid #36363c;padding-bottom:18px}#note{max-width:74ch;margin:0}
+@media(max-width:550px){nav strong{width:100%}button{padding:7px 10px;font-size:13px}main{margin-top:15px}i:before{width:28px;line-height:28px}}
 </style>
-</head>
-<body><main>
-<nav><a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub repository</a><a href="#film">Watch the demo ↓</a></nav>
-<h1>Obsidian Caldera</h1>
-<p>Drag the divider or use the arrow keys to compare ambient occlusion under the floating basalt. Both captures use the same camera and 1.2 m radius with sunlight shadows and diffuse GI disabled.</p>
-<button id="detail" aria-pressed="true">Lava detail</button>
-<button id="full" aria-pressed="false">Full scene</button>
-<figure id="scene">
-<img src="ssao.jpg" alt="Godot screen-space ambient occlusion">
-<div class="layer"><img src="rtao.jpg" alt="Hardware ray-traced ambient occlusion"></div>
-<label for="divider">Godot SSAO</label><label for="divider">Ray-traced AO</label>
-<i></i><input type="range" id="divider" min="0" max="100" value="50" aria-label="Percentage showing Godot SSAO">
+<main>
+<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="#film">Watch film ↓</a> &nbsp; <a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub ↗</a></nav>
+<header><h1>Obsidian Caldera</h1><section aria-label="Comparison">
+<button aria-pressed="true">Lava bounce</button><button aria-pressed="false">All effects</button><button aria-pressed="false">SSAO vs RT</button>
+</section></header>
+<figure id="scene" role="slider" tabindex="0" aria-label="Lighting comparison" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+<img id="before" src="direct.jpg" alt=""><img id="after" src="bounce.jpg" alt="">
+<span>GI off</span><span>GI on</span><i></i>
 </figure>
-<p>Godot 4.8 Forward+ · Vulkan · GeForce RTX 4080 SUPER · 2560 × 1440 internal resolution. Ray-traced AO uses eight rays per half-resolution sample with temporal filtering.</p>
-<h2 id="film">Lighting in motion</h2>
-<p>Watch the rocks drift downstream and the lava light change along the banks. This capture includes one diffuse bounce, soft sunlight shadows and ambient occlusion.</p>
-<video controls loop muted playsinline preload="metadata" src="caldera.mp4"></video>
-<a href="caldera.mp4" download>Download the 1080p video</a>
+<footer><p id="note"></p><b>Drag or use ← →</b></footer>
+<h2 id="film">Light in motion</h2>
+<p>Watch the same flow with diffuse GI off and on. The moving basalt casts contact shadows as it travels downstream.</p>
+<video controls loop muted playsinline preload="none" poster="lit.jpg" src="caldera.mp4"></video>
+<a href="caldera.mp4" download>Download the 1080p film</a>
+<p>Captured on a GeForce RTX 4080 SUPER using the demo's full-resolution tracing mode. The film uses a low sun, reduced fill and increased bounce strength for this comparison. Indirect lighting uses a single bounce from visible surfaces.</p>
 </main>
 <script>
+const modes = [
+  ['direct','bounce','GI off','GI on','Look at the underside of the large boulder. Only the diffuse bounce changes. Sun shadows and ray-traced AO stay on.'],
+  ['base','lit','Forward+','Forward+ with RT','The same sunset with and without ray-traced ambient occlusion, sun shadows and diffuse bounce.'],
+  ['ssao','rtao','Godot SSAO','Ray-traced AO','Same 1.2 m radius with sun shadows and GI disabled. The RT pass uses 12 rays per pixel and also darkens emission.']
+];
 const scene = document.querySelector('#scene');
-const slider = document.querySelector('#divider');
-slider.oninput = () => scene.style.setProperty('--cut', slider.value + '%');
-for (const button of document.querySelectorAll('button')) {
-  button.onclick = () => {
-    scene.classList.toggle('wide', button.id === 'full');
-    for (const option of document.querySelectorAll('button')) option.setAttribute('aria-pressed', String(option === button));
-  };
+const labels = scene.querySelectorAll('span');
+const buttons = document.querySelectorAll('button');
+let cut = 50;
+function setCut(x) {
+  cut = Math.min(100,Math.max(0,x));
+  scene.style.setProperty('--cut',cut+'%');
+  scene.setAttribute('aria-valuenow',Math.round(cut));
+  scene.setAttribute('aria-valuetext',Math.round(cut)+'% '+labels[0].textContent);
 }
-</script></body></html>
+function select(index) {
+  const mode = modes[index];
+  buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+  scene.querySelectorAll('img').forEach((img,i)=>{
+    img.src=mode[i]+'.jpg';
+    labels[i].textContent=mode[i+2];
+  });
+  document.querySelector('#note').textContent=mode[4];
+  setCut(index===0?65:50);
+}
+buttons.forEach((b,i)=>b.onclick=()=>select(i));
+function drag(e) {
+  const rect=scene.getBoundingClientRect();
+  setCut(100*(e.clientX-rect.left)/rect.width);
+}
+scene.onpointerdown=e=>{scene.setPointerCapture(e.pointerId);drag(e)};
+scene.onpointermove=e=>{if(scene.hasPointerCapture(e.pointerId))drag(e)};
+scene.onkeydown=e=>{
+  const values={ArrowLeft:cut-3,ArrowRight:cut+3,Home:0,End:100};
+  if(Object.hasOwn(values,e.key)){e.preventDefault();setCut(values[e.key])}
+};
+select(0);
+</script>
+</html>

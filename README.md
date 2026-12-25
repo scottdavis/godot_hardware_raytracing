@@ -2,18 +2,19 @@
 
 A Rust GDExtension and Forward+ compositor effect for Godot 4.8.
 
-[![Flowing lava and drifting basalt lit by ray-traced sunlight and diffuse GI](docs/flow.webp)](https://scottdavis.github.io/godot_hardware_raytracing/#film)
+## [Open the interactive lighting demo ↗](https://scottdavis.github.io/godot_hardware_raytracing/)
 
-**[Watch the 1080p demo](https://scottdavis.github.io/godot_hardware_raytracing/#film)** · [Download MP4](https://raw.githubusercontent.com/scottdavis/godot_hardware_raytracing/main/docs/caldera.mp4) · [Drag the AO slider](https://scottdavis.github.io/godot_hardware_raytracing/)
+Drag across the boulder to reveal the orange light bouncing off the lava.
+Switch between diffuse GI, the full lighting stack and SSAO versus ray-traced AO.
 
-## Godot SSAO vs. hardware ray-traced AO
+[![Open the HTML comparison of lava lighting with and without ray-traced GI](docs/flow.webp)](https://scottdavis.github.io/godot_hardware_raytracing/)
 
-[![Animated wipe between Godot SSAO on the left and ray-traced AO on the right](docs/compare.webp)](https://scottdavis.github.io/godot_hardware_raytracing/)
+**[Watch the 13-second film](https://scottdavis.github.io/godot_hardware_raytracing/#film)** · [Download 1080p MP4](https://raw.githubusercontent.com/scottdavis/godot_hardware_raytracing/main/docs/caldera.mp4)
 
-**[Open the interactive comparison](https://scottdavis.github.io/godot_hardware_raytracing/)** and drag across the basalt at the lava surface.
-Godot SSAO is on the left and eight-ray AO on the right. Both use a 1.2 m radius,
-the same frame, and no GI or sunlight shadows. The compositor also darkens emission,
-so part of the difference comes from how the lighting is applied.
+The film uses full-resolution tracing, a low sun and increased GI strength.
+The moving divider compares synchronized frames with only GI switched.
+In the AO comparison, both methods use a 1.2 m radius with GI and sun shadows off.
+The RT pass also darkens emission, which affects the contrast along the lava.
 
 ## Explore the demo
 
