@@ -17,7 +17,9 @@ var _sequence := 0
 var _history: Array[RID] = []
 var _size := Vector2i.ZERO
 var _previous_light := Vector3.ZERO
-var _previous_vp := Projection()
+var _previous_projection := Projection()
+var _previous_camera := Transform3D.IDENTITY
+var _stamp := -1
 var _valid := false
 var _last_frame := -1
 var _failed := false
@@ -28,8 +30,9 @@ func _init() -> void:
 	access_resolved_color = true
 	access_resolved_depth = true
 
-func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, weight: float) -> void:
-	if _params != params or _settings != settings or _sun.w != light.w or _weight != weight:
+func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, weight: float, stamp: int) -> void:
+	_stamp = stamp
+	if (_params.y > 0) != (params.y > 0) or (_sun.w > 0) != (light.w > 0) or (_weight > 0) != (weight > 0):
 		_valid = false
 	_sun = light
 	_settings = settings
@@ -38,8 +41,9 @@ func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vecto
 	_params = params
 
 func invalidate() -> void:
-	_valid = false
 	_frame = null
+	_scene = null
+	_free_history(RenderingServer.get_rendering_device())
 
 func _free_history(rd: RenderingDevice) -> void:
 	_valid = false
@@ -96,7 +100,10 @@ func _prepare(rd: RenderingDevice) -> bool:
 	var resolve: RDShaderFile = load("res://addons/hardware_raytracing/ao_resolve.glsl")
 	if not resolve:
 		return false
-	_resolve_shader = rd.shader_create_from_spirv(resolve.get_spirv())
+	var resolve_spirv := resolve.get_spirv()
+	if not resolve_spirv or not resolve_spirv.compile_error_compute.is_empty():
+		return false
+	_resolve_shader = rd.shader_create_from_spirv(resolve_spirv)
 	if not _resolve_shader.is_valid():
 		return false
 	_resolve_pipeline = rd.compute_pipeline_create(_resolve_shader)
@@ -104,7 +111,6 @@ func _prepare(rd: RenderingDevice) -> bool:
 		return false
 	_sampler = rd.sampler_create(RDSamplerState.new())
 	_light_buffer = rd.uniform_buffer_create(32)
-	_scene = ClassDB.instantiate(&"RtRenderScene") as RefCounted
 	return _pipeline.is_valid() and _sampler.is_valid() and _light_buffer.is_valid()
 
 func _uniform(binding: int, kind: RenderingDevice.UniformType, rid: RID) -> RDUniform:
@@ -137,6 +143,8 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		_failed = true
 		push_error("Unable to initialize ray-traced AO")
 		return
+	if not _scene:
+		_scene = ClassDB.instantiate(&"RtRenderScene") as RefCounted
 	var tlas: RID = _scene.call(&"update_scene", rd, _frame)
 	if not tlas.is_valid():
 		_valid = false
@@ -186,10 +194,11 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	# Both clip spaces use viewport Y down, matching the shader's texel coordinates.
 	if projection.y.y > 0:
 		projection = Projection(Vector4(1,0,0,0), Vector4(0,-1,0,0), Vector4(0,0,1,0), Vector4(0,0,0,1)) * projection
-	var vp := projection * Projection(cam.affine_inverse())
-	var reprojection := _previous_vp * vp.inverse()
-	var frame_id := Engine.get_frames_drawn()
-	var blend := _weight if _valid and _last_frame + 1 == frame_id else 0.0
+	# Subtract positions before matrix multiplication to keep world offsets small.
+	var previous_inverse := _previous_camera.basis.inverse()
+	var relative := Transform3D(previous_inverse * cam.basis, previous_inverse * (cam.origin - _previous_camera.origin))
+	var reprojection := _previous_projection * Projection(relative) * projection.inverse()
+	var blend := _weight if _valid and _last_frame + 1 == _stamp else 0.0
 	# A changing time of day should not reset accumulation every frame.
 	# Fade history over a fraction of the solar disk, rejecting abrupt turns.
 	var direction := Vector3(_sun.x, _sun.y, _sun.z)
@@ -200,7 +209,14 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	for col in 4:
 		for row in 4:
 			resolve_values[col * 4 + row] = reprojection[col][row]
+	# The resolve pass uses the spare camera components for linear depth.
+	resolve_values[19] = projection.z.z
+	resolve_values[23] = projection.w.z
+	resolve_values[27] = projection.z.w
 	resolve_values[28] = maxf(0.0, blend)
+	resolve_values[29] = _previous_projection.z.z
+	resolve_values[30] = _previous_projection.w.z
+	resolve_values[31] = _previous_projection.z.w
 	var list := rd.compute_list_begin()
 	rd.compute_list_bind_compute_pipeline(list, _pipeline)
 	rd.compute_list_bind_uniform_set(list, bindings, 0)
@@ -213,8 +229,9 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	rd.compute_list_dispatch(list, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)
 	rd.compute_list_end()
 	_history.reverse()
-	_previous_vp = vp
+	_previous_projection = projection
+	_previous_camera = cam
 	_previous_light = direction
 	_valid = _weight > 0
-	_last_frame = frame_id
+	_last_frame = _stamp
 	_sequence = (_sequence + 1) % 4096

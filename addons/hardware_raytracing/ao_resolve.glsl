@@ -14,7 +14,7 @@ layout(push_constant, std430) uniform PushConstants {
     vec4 camera_x;
     vec4 camera_y;
     vec4 camera_z;
-    vec4 settings; // x = temporal weight [0..0.95], 0 when disabled/invalid; yzw reserved
+    vec4 settings; // x = temporal weight [0..0.95], 0 when disabled/invalid; yzw previous projection depth coefficients
 } pc;
 
 vec2 oct_sign_not_zero(vec2 v) {
@@ -43,6 +43,12 @@ vec3 oct_decode(vec2 e) {
     return len2 > 1e-12 ? n * inversesqrt(len2) : vec3(0.0, 0.0, 1.0);
 }
 
+// Positive view distance from projection (z.z, w.z, z.w).
+float view_depth(float z, vec3 coeff) {
+    float ww = coeff.z == 0.0 ? 1.0 : 0.0;
+    return (coeff.y - z * ww) / (coeff.x - z * coeff.z);
+}
+
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = imageSize(color_image);
@@ -56,6 +62,8 @@ void main() {
         return;
     }
 
+    vec3 coeff = vec3(pc.camera_x.w, pc.camera_y.w, pc.camera_z.w);
+    float distance_z = view_depth(depth, coeff);
     vec3 raw_n = texelFetch(normals, p, 0).xyz;
     vec3 view_n = raw_n * 2.0 - 1.0;
     float view_n_len2 = dot(view_n, view_n);
@@ -77,8 +85,8 @@ void main() {
     float weights = 0.0;
     float nbr_min = 1.0;
     float nbr_max = 0.0;
-    float min_dz_x = depth;
-    float min_dz_y = depth;
+    float min_dz_x = distance_z;
+    float min_dz_y = distance_z;
     bool has_dx = false;
     bool has_dy = false;
 
@@ -91,7 +99,8 @@ void main() {
                 continue;
             }
             vec3 dn = texelFetch(normals, q, 0).xyz - raw_n;
-            float edge_w = exp2(-64.0 * abs(z - depth) / depth - 48.0 * dot(dn, dn));
+            float dz = abs(view_depth(z, coeff) - distance_z);
+            float edge_w = exp2(-64.0 * dz / distance_z - 48.0 * dot(dn, dn));
             float w = exp2(-0.36 * float(x * x + y * y)) * edge_w;
             float v = clamp(texelFetch(visibility, q, 0).r, 0.0, 1.0);
             sum += w * v;
@@ -102,11 +111,11 @@ void main() {
                 nbr_max = max(nbr_max, v);
             }
             if (y == 0 && (x == -1 || x == 1) && q.x != p.x) {
-                min_dz_x = min(min_dz_x, abs(z - depth));
+                min_dz_x = min(min_dz_x, dz);
                 has_dx = true;
             }
             if (x == 0 && (y == -1 || y == 1) && q.y != p.y) {
-                min_dz_y = min(min_dz_y, abs(z - depth));
+                min_dz_y = min(min_dz_y, dz);
                 has_dy = true;
             }
         }
@@ -130,47 +139,42 @@ void main() {
             if (prev_ndc.z > 0.0 && prev_ndc.z <= 1.0
                     && prev_uv.x >= 0.0 && prev_uv.x < 1.0
                     && prev_uv.y >= 0.0 && prev_uv.y < 1.0) {
-                ivec2 prev_size = textureSize(prev_history, 0);
-                if (prev_size.x > 0 && prev_size.y > 0) {
-                    ivec2 prev_p = clamp(ivec2(floor(prev_uv * vec2(prev_size))), ivec2(0), prev_size - 1);
-                    vec4 hist = texelFetch(prev_history, prev_p, 0);
-                    if (!any(isnan(hist)) && !any(isinf(hist)) && hist.g > 0.0) {
-                        float expected_prev_depth = prev_ndc.z;
-                        float slope_rel = 0.0;
-                        if (has_dx) {
-                            slope_rel += min_dz_x / depth;
-                        }
-                        if (has_dy) {
-                            slope_rel += min_dz_y / depth;
-                        }
-                        slope_rel = min(slope_rel, 0.05);
-                        float rel_depth_tol = clamp(0.015 + 1.5 * slope_rel, 0.015, 0.06);
-                        float depth_tol = rel_depth_tol * max(expected_prev_depth, 1e-5) + 1e-6;
-                        float depth_err = abs(hist.g - expected_prev_depth);
-                        float depth_weight = 1.0 - smoothstep(0.5 * depth_tol, depth_tol, depth_err);
+                float expected = view_depth(prev_ndc.z, pc.settings.yzw);
+                float slope = (has_dx ? min_dz_x : 0.0) + (has_dy ? min_dz_y : 0.0);
+                float tolerance = max(0.002, expected * clamp(0.015 + 1.5 * slope / distance_z, 0.015, 0.06));
 
-                        vec3 prev_world_n = oct_decode(hist.ba);
-                        float normal_weight = smoothstep(0.90, 0.97, dot(world_n, prev_world_n));
-
-                        float history_validity = depth_weight * normal_weight;
-                        if (history_validity > 0.0) {
-                            float prev_vis = clamp(hist.r, 0.0, 1.0);
-                            const float clamp_gamma = 1.25;
-                            float clamp_min = max(nbr_min, spatial_ao - clamp_gamma * sigma);
-                            float clamp_max = min(nbr_max, spatial_ao + clamp_gamma * sigma);
-                            float clamped_vis = clamp(prev_vis, clamp_min, clamp_max);
-                            float clamp_delta = abs(prev_vis - clamped_vis);
-                            float motion_fade = exp(-4.0 * clamp_delta);
-                            float blend = max_weight * history_validity * motion_fade;
-                            resolved_ao = mix(spatial_ao, clamped_vis, blend);
-                        }
-                    }
+                // Reject each bilinear tap independently before combining history.
+                vec2 position = prev_uv * vec2(size) - 0.5;
+                ivec2 base = ivec2(floor(position));
+                vec2 f = fract(position);
+                float total = 0.0;
+                float history = 0.0;
+                for (int i = 0; i < 4; ++i) {
+                    ivec2 offset = ivec2(i & 1, i >> 1);
+                    ivec2 q = base + offset;
+                    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+                    vec4 hist = texelFetch(prev_history, q, 0);
+                    if (hist.g <= 0.0 || any(isnan(hist)) || any(isinf(hist))) continue;
+                    vec2 factors = mix(1.0 - f, f, vec2(offset));
+                    float w = factors.x * factors.y;
+                    w *= 1.0 - smoothstep(0.5 * tolerance, tolerance, abs(hist.g - expected));
+                    w *= smoothstep(0.90, 0.97, dot(world_n, oct_decode(hist.ba)));
+                    history += hist.r * w;
+                    total += w;
+                }
+                if (total > 1e-5) {
+                    float prev_vis = history / total;
+                    float lo = max(nbr_min, spatial_ao - 1.25 * sigma);
+                    float hi = min(nbr_max, spatial_ao + 1.25 * sigma);
+                    float safe_vis = clamp(prev_vis, lo, hi);
+                    float blend = max_weight * total * exp(-4.0 * abs(prev_vis - safe_vis));
+                    resolved_ao = mix(spatial_ao, safe_vis, blend);
                 }
             }
         }
     }
 
-    imageStore(next_history, p, vec4(resolved_ao, depth, oct_n));
+    imageStore(next_history, p, vec4(resolved_ao, distance_z, oct_n));
     vec4 color = imageLoad(color_image, p);
     imageStore(color_image, p, vec4(color.rgb * resolved_ao, color.a));
 }

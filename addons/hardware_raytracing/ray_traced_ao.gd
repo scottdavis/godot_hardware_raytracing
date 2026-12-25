@@ -85,6 +85,7 @@ func _process(_delta: float) -> void:
 		light = Vector4(direction.x, direction.y, direction.z, clampf(sun_strength, 0, 1))
 	var running := active and (strength > 0.0 or light.w > 0.0) and is_instance_valid(scene_root) and scene_root.is_inside_tree()
 	if not running and _effect.enabled:
+		_geometry.call(&"clear_cache")
 		RenderingServer.call_on_render_thread(_effect.invalidate)
 	_effect.enabled = running
 	if running:
@@ -92,14 +93,18 @@ func _process(_delta: float) -> void:
 		var params := Vector4(maxf(radius, 0.05), clampf(strength, 0, 1), maxf(0.001, bias), clampi(samples, 1, 32))
 		var settings := Vector4(tan(deg_to_rad(clampf(sun_angle, 0, 10))), maxf(0.1, sun_distance), clampi(sun_samples, 1, 8), 0)
 		var weight := clampf(history_weight, 0, 0.95) if temporal else -1.0
-		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params, light, settings, weight))
+		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params, light, settings, weight, Engine.get_process_frames()))
+
+# Bind the resource itself so a queued render-thread call keeps it alive.
+static func _release_effect(effect: Effect) -> void:
+	effect.release()
 
 func _exit_tree() -> void:
 	if _effect:
 		_effect.enabled = false
 		if is_instance_valid(_camera) and _camera.compositor == _attached:
 			_camera.compositor = _previous
-		RenderingServer.call_on_render_thread(_effect.release)
+		RenderingServer.call_on_render_thread(_release_effect.bind(_effect))
 		_effect = null
 		_attached = null
 		_previous = null

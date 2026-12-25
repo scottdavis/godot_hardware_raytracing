@@ -114,9 +114,12 @@ func run() -> void:
 		return
 	sun.hide()
 	var hidden := await capture()
-	if absf(luminance(hidden, 0, 1.5) - luminance(hidden, 1, 1.5)) > 0.02:
+	ao.active = false
+	var disabled := await capture()
+	if absf(luminance(hidden, 0, 1.5) - luminance(disabled, 0, 1.5)) > 0.02:
 		fail("Hidden sun left a shadow behind")
 		return
+	ao.active = true
 	sun.show()
 	root.scaling_3d_scale = 1.0
 	camera.position.x = 0
@@ -135,6 +138,18 @@ func run() -> void:
 	print("Slowly moving sun, temporal ", drifting)
 	if drifting > raw * 0.8:
 		fail("Gradual light rotation discarded history")
+		return
+	# Keep the wall six units wide and exercise perspective depth at a large offset.
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+	camera.fov = rad_to_deg(2.0 * atan(0.6))
+	world.position = Vector3(10000, 100, -10000)
+	ao.history_weight = 0
+	var perspective_raw := await flicker()
+	ao.history_weight = 0.88
+	var perspective_filtered := await flicker()
+	print("Perspective raw / temporal at 10 km ", [perspective_raw, perspective_filtered])
+	if perspective_raw < 0.001 or perspective_filtered > perspective_raw * 0.8:
+		fail("Perspective temporal filtering failed at world offset")
 		return
 	ao.temporal = false
 	var stationary := await flicker()
