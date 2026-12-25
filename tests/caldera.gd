@@ -56,7 +56,19 @@ func run() -> void:
 		await press(KEY_T)
 		for i in 4:
 			await RenderingServer.frame_post_draw
+		var reflected := root.get_texture().get_image()
+		await press(KEY_F)
+		await RenderingServer.frame_post_draw
 		lit = root.get_texture().get_image()
+		var highlights := 0
+		for y in range(0, lit.get_height(), 4):
+			for x in range(0, lit.get_width(), 4):
+				if reflected.get_pixel(x,y).r - lit.get_pixel(x,y).r > 0.03:
+					highlights += 1
+		print("Reflected highlights ", highlights)
+		if highlights < 20:
+			fail("Expected visible reflections on the caldera rocks")
+			return
 		await press(KEY_G)
 		await RenderingServer.frame_post_draw
 		var ao_only := root.get_texture().get_image()

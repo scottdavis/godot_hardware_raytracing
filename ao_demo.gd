@@ -29,6 +29,10 @@ const DEFAULT_SUN_STRENGTH: float = 0.62
 const DEFAULT_SUN_ANGLE: float = 1.5
 const DEFAULT_SUN_SAMPLES: int = 2
 
+const DEFAULT_REFLECTION_STRENGTH: float = 1.0
+const DEFAULT_REFLECTION_DISTANCE: float = 24.0
+const DEFAULT_REFLECTION_MAX_ROUGHNESS: float = 0.36
+
 @onready var _camera: Camera3D = $Camera3D
 @onready var _scene_root: Node3D = $SceneRoot
 @onready var _world_env: WorldEnvironment = $WorldEnvironment
@@ -47,6 +51,12 @@ var _sun_angle: float = DEFAULT_SUN_ANGLE
 var _sun_samples: int = DEFAULT_SUN_SAMPLES
 var _gi_enabled := true
 var _gi_button: Button
+var _reflection_supported: bool = false
+var _reflection_enabled: bool = false
+var _reflection_strength: float = DEFAULT_REFLECTION_STRENGTH
+var _reflection_distance: float = DEFAULT_REFLECTION_DISTANCE
+var _reflection_max_roughness: float = DEFAULT_REFLECTION_MAX_ROUGHNESS
+var _reflection_button: Button = null
 var _temporal_enabled: bool = true
 
 var _motion_paused: bool = false
@@ -169,7 +179,8 @@ func _build_scene() -> void:
 
 func _build_courtyard_floor() -> void:
 	# Main solid floor slab (top surface sits strictly at Y = 0.0).
-	_add_box(_scene_root, "FloorSlab", Vector3(18.0, 0.40, 18.0), Vector3(0.0, -0.20, 0.0), _mat_travertine)
+	_add_box(_scene_root, "FloorSlab", Vector3(18.0, 0.40, 18.0), Vector3(0.0, -0.20, 0.0),
+		_make_material(Color(0.26, 0.31, 0.38), 0.06, 0.0))
 
 	# Low perimeter apron curbs framing the courtyard with crisp reveal seams.
 	var curb_mesh_wide: BoxMesh = _make_box_mesh(Vector3(3.40, 0.035, 0.82))
@@ -396,12 +407,29 @@ func _effective_sun_strength() -> float:
 	return _sun_strength if (_ao_supported and _sun_enabled) else 0.0
 
 
+func _effective_reflection_strength() -> float:
+	return _reflection_strength if (_reflection_supported and _reflection_enabled) else 0.0
+
+
+func _has_ao_property(property_name: StringName) -> bool:
+	if _ao == null:
+		return false
+	var target: String = String(property_name)
+	for prop: Dictionary in _ao.get_property_list():
+		if String(prop.get("name", "")) == target:
+			return true
+	return false
+
+
 func _setup_ray_traced_ao() -> void:
 	var ao_instance: Variant = RAY_TRACED_AO_SCRIPT.new()
 	if not (ao_instance is Node):
 		_ao_supported = false
 		_ao_enabled = false
 		_sun_enabled = false
+		_gi_enabled = false
+		_reflection_supported = false
+		_reflection_enabled = false
 		_temporal_enabled = false
 		if _key_light != null:
 			_key_light.shadow_enabled = true
@@ -420,17 +448,30 @@ func _setup_ray_traced_ao() -> void:
 	_ao.set("sun_angle", _sun_angle)
 	_ao.set("sun_samples", _sun_samples)
 	_ao.set("temporal", _temporal_enabled)
+
+	var has_reflections: bool = _has_ao_property(&"reflection_strength")
+	_reflection_enabled = (_caldera != null) and has_reflections
+	if has_reflections:
+		_ao.set("reflection_strength", _reflection_strength if _reflection_enabled else 0.0)
+		if _has_ao_property(&"reflection_distance"):
+			_ao.set("reflection_distance", _reflection_distance)
+		if _has_ao_property(&"reflection_max_roughness"):
+			_ao.set("reflection_max_roughness", _reflection_max_roughness)
+
 	_camera.add_child(_ao)
 
 	if _ao.has_method("is_supported"):
 		_ao_supported = bool(_ao.call("is_supported"))
 	else:
 		_ao_supported = false
+	_reflection_supported = _ao_supported and has_reflections
 
 	if _ao_supported:
 		_ao.set("active", true)
 		_ao.set("strength", _effective_ao_strength())
 		_ao.set("sun_strength", _effective_sun_strength())
+		if has_reflections:
+			_ao.set("reflection_strength", _effective_reflection_strength())
 		if _key_light != null:
 			# Keep raster sun shadows off while hardware RT is supported so toggling S
 			# compares ray-traced sunlight shadows cleanly against unshadowed direct light.
@@ -438,7 +479,11 @@ func _setup_ray_traced_ao() -> void:
 	else:
 		_ao_enabled = false
 		_sun_enabled = false
+		_gi_enabled = false
+		_reflection_enabled = false
 		_temporal_enabled = false
+		if has_reflections:
+			_ao.set("reflection_strength", 0.0)
 		_ao.set("active", false)
 		if _key_light != null:
 			_key_light.shadow_enabled = true
@@ -530,6 +575,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif key_event.keycode == KEY_G:
 				_toggle_gi()
 				get_viewport().set_input_as_handled()
+			elif key_event.keycode == KEY_F:
+				_toggle_reflections()
+				get_viewport().set_input_as_handled()
 			elif key_event.keycode == KEY_T:
 				_toggle_temporal()
 				get_viewport().set_input_as_handled()
@@ -591,6 +639,15 @@ func _toggle_gi() -> void:
 		return
 	_gi_enabled = not _gi_enabled
 	_ao.set("gi_strength", (1.3 if _caldera else 0.6) if _gi_enabled else 0.0)
+	_sync_hud_state()
+
+
+func _toggle_reflections() -> void:
+	if not _reflection_supported or _ao == null:
+		return
+	_reflection_enabled = not _reflection_enabled
+	_ao.set("active", true)
+	_ao.set("reflection_strength", _effective_reflection_strength())
 	_sync_hud_state()
 
 
@@ -779,6 +836,11 @@ func _build_hud() -> void:
 	_gi_button.tooltip_text = "Toggle bounced light. Look for orange light on the rocks above the lava."
 	_gi_button.pressed.connect(_toggle_gi)
 
+	var refl_row: Array[Control] = _add_toggle_header(vbox, "Reflections (F)", "ON")
+	_reflection_button = refl_row[1] as Button
+	_reflection_button.tooltip_text = "Toggle ray-traced reflections on smooth surfaces (F). Watch the obsidian or the courtyard floor."
+	_reflection_button.pressed.connect(_toggle_reflections)
+
 	# Temporal Denoising toggle (T).
 	var temp_row: Array[Control] = _add_toggle_header(vbox, "Temporal Denoise (T)", "ON")
 	_temporal_button = temp_row[1] as Button
@@ -914,6 +976,7 @@ func _make_pill_button(caption: String, min_width: float = 48.0) -> Button:
 	var btn: Button = Button.new()
 	btn.text = caption
 	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	btn.add_theme_font_size_override("font_size", 10)
 	btn.custom_minimum_size = Vector2(min_width, 19.0)
 	return btn
@@ -992,6 +1055,27 @@ func _sync_hud_state() -> void:
 		var tint := Color(0.65, 0.34, 0.18) if _gi_enabled and _ao_supported else Color(0.26, 0.29, 0.34)
 		_style_pill_button(_gi_button, tint, Color.WHITE)
 
+	if _reflection_button != null:
+		if not _reflection_supported:
+			_reflection_button.text = "N/A"
+			_reflection_button.disabled = true
+			_reflection_button.tooltip_text = (
+				"Ray-traced reflections unavailable on this renderer/GPU."
+				if not _ao_supported
+				else "Ray-traced reflections unavailable in this RayTracedAO build."
+			)
+			_style_pill_button(_reflection_button, Color(0.45, 0.22, 0.22, 0.85), Color(0.98, 0.82, 0.80))
+		elif _reflection_enabled:
+			_reflection_button.text = "ON"
+			_reflection_button.disabled = false
+			_reflection_button.tooltip_text = "Toggle ray-traced reflections on smooth surfaces (F). Watch the obsidian or the courtyard floor."
+			_style_pill_button(_reflection_button, Color(0.46, 0.34, 0.64, 0.94), Color(0.97, 0.95, 1.00))
+		else:
+			_reflection_button.text = "OFF"
+			_reflection_button.disabled = false
+			_reflection_button.tooltip_text = "Toggle ray-traced reflections on smooth surfaces (F). Watch the obsidian or the courtyard floor."
+			_style_pill_button(_reflection_button, Color(0.26, 0.29, 0.34, 0.88), Color(0.80, 0.83, 0.88))
+
 	if _temporal_button != null:
 		if not _ao_supported:
 			_temporal_button.text = "N/A"
@@ -1038,6 +1122,9 @@ func _sync_hud_state() -> void:
 
 	if _hint_label != null:
 		if _ao_supported:
-			_hint_label.text = "G  Bounce light      B  Switch scene      H  Hide controls\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
+			if _reflection_supported:
+				_hint_label.text = "G  Bounce light    F  Reflections    B  Switch scene    H  Hide controls\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
+			else:
+				_hint_label.text = "G  Bounce light      B  Switch scene      H  Hide controls\nSpace AO  |  S Sun  |  T Temporal  |  P Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"
 		else:
 			_hint_label.text = "Raster shadows     B  Switch scene     H  Hide controls\nP Pause  |  Drag Orbit  |  Scroll Zoom  |  R Reset"

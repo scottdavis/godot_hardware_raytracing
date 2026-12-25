@@ -38,12 +38,19 @@ void fragment() {
 	stone *= max(0.22, 0.95 + 1.4 * (macro - 0.5) + 1.65 * (medium - 0.5) + 1.1 * (fine - 0.5));
 	stone += seam * vec3(0.067, 0.045, 0.031) * smoothstep(0.38, 0.57, medium);
 	float height = macro * 0.12 + medium * 0.043 + fine * 0.008 - seam * 0.001;
-	ROUGHNESS = clamp(0.34 + dust * 0.34 + (medium - 0.5) * 0.8, 0.18, 0.9);
-	METALLIC = 0.14;
+	float polished = 1.0 - smoothstep(0.08, 0.55, dust);
+	float obsidian_rough = clamp(0.07 + (medium - 0.5) * 0.12 + seam * 0.20, 0.04, 0.32);
+	float dusty_rough = clamp(0.64 + (medium - 0.5) * 0.44, 0.44, 0.9);
+	ROUGHNESS = mix(dusty_rough, obsidian_rough, polished);
+	METALLIC = mix(0.10, 0.22, polished);
+	SPECULAR = mix(0.45, 0.65, polished);
+	float bump_strength = mix(0.32, 0.16, polished);
 	if (floater) {
 		stone *= 0.64;
 		ROUGHNESS = clamp(0.46 + (medium - 0.5) * 0.55, 0.26, 0.88);
 		METALLIC = 0.08;
+		SPECULAR = 0.5;
+		bump_strength = 0.32;
 	} else if (bed) {
 		float warp = sin(pos.z * 0.74 + 0.5) * 1.45 + sin(pos.z * 1.7) * 0.32;
 		float stream_u = pos.x - 1.65 - warp;
@@ -81,12 +88,13 @@ void fragment() {
 		SPECULAR = mix(0.12, mix(0.22, 0.42, crust_plate), melt);
 		float lava_height = crust_plate * (0.095 + 0.035 * crust_b) + rope * 0.028;
 		height = mix(height * 1.4, lava_height, melt);
+		bump_strength = 0.32;
 	}
 	// Surface gradient from the same world-space strata on every mesh.
 	vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);
 	vec3 r1 = cross(dy, NORMAL), r2 = cross(NORMAL, dx);
 	float det = dot(dx, r1);
 	vec3 grad = (dFdx(height) * r1 + dFdy(height) * r2) * sign(det);
-	NORMAL = normalize(max(abs(det), 1e-8) * NORMAL - grad * 0.32);
+	NORMAL = normalize(max(abs(det), 1e-8) * NORMAL - grad * bump_strength);
 	ALBEDO = stone;
 }

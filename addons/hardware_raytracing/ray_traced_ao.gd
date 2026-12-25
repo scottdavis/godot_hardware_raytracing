@@ -25,6 +25,11 @@ extends Node
 @export_range(0.0, 4.0) var gi_strength := 0.0
 @export_range(0.1, 100.0) var gi_distance := 6.0
 @export_range(1, 16) var gi_samples := 3
+@export_group("Reflections")
+## One mirror ray per smooth pixel. Only visible opaque hits supply color.
+@export_range(0.0, 1.0) var reflection_strength := 0.0
+@export_range(0.1, 100.0) var reflection_distance := 24.0
+@export_range(0.01, 1.0) var reflection_max_roughness := 0.45
 @export_group("Denoising")
 @export var temporal := true
 @export_range(0.0, 0.95) var history_weight := 0.85
@@ -90,7 +95,7 @@ func _process(_delta: float) -> void:
 	if is_instance_valid(sun) and sun.is_inside_tree() and sun.is_visible_in_tree() and sun.light_energy > 0:
 		var direction := sun.global_basis.z.normalized()
 		light = Vector4(direction.x, direction.y, direction.z, clampf(sun_strength, 0, 1))
-	var running := active and (strength > 0.0 or light.w > 0.0 or gi_strength > 0.0) and is_instance_valid(scene_root) and scene_root.is_inside_tree()
+	var running := active and (strength > 0.0 or light.w > 0.0 or gi_strength > 0.0 or reflection_strength > 0.0) and is_instance_valid(scene_root) and scene_root.is_inside_tree()
 	if not running and _effect.enabled:
 		_geometry.call(&"clear_cache")
 		RenderingServer.call_on_render_thread(_effect.invalidate)
@@ -101,7 +106,9 @@ func _process(_delta: float) -> void:
 		var settings := Vector4(tan(deg_to_rad(clampf(sun_angle, 0, 10))), maxf(0.1, sun_distance), clampi(sun_samples, 1, 8), 0)
 		var weight := clampf(history_weight, 0, 0.95) if temporal else -1.0
 		var gi := Vector4(clampf(gi_strength, 0, 4), maxf(gi_distance, 0.1), clampi(gi_samples, 1, 16), 2 if half_resolution else 1)
-		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params, light, settings, gi, weight, Engine.get_process_frames()))
+		var reflections := Vector4(clampf(reflection_strength, 0, 1), maxf(0.1, reflection_distance),
+			clampf(reflection_max_roughness, 0.01, 1.0), 0)
+		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params, light, settings, gi, reflections, weight, Engine.get_process_frames()))
 
 # Bind the resource itself so a queued render-thread call keeps it alive.
 static func _release_effect(effect: Effect) -> void:

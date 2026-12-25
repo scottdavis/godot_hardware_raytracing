@@ -12,6 +12,10 @@ var _up_failed := false
 var _up_shader := RID()
 var _up_pipeline := RID()
 var _sampler := RID()
+var _reflections := Vector4.ZERO
+var _reflection_failed := false
+var _reflection_shaders: Array[RID] = []
+var _reflection_pipelines: Array[RID] = []
 var _gi := Vector4.ZERO
 var _sun := Vector4.ZERO
 var _settings := Vector4.ZERO
@@ -34,13 +38,14 @@ func _init() -> void:
 	access_resolved_color = true
 	access_resolved_depth = true
 
-func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, gi: Vector4, weight: float, stamp: int) -> void:
+func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, gi: Vector4, reflections: Vector4, weight: float, stamp: int) -> void:
 	_stamp = stamp
 	if (_params.y > 0) != (params.y > 0) or (_sun.w > 0) != (light.w > 0) or (_weight > 0) != (weight > 0):
 		_valid = false
 	if (_gi.x > 0) != (gi.x > 0) or _gi.w != gi.w:
 		_valid = false
 	_gi = gi
+	_reflections = reflections
 	_sun = light
 	_settings = settings
 	_weight = weight
@@ -83,6 +88,10 @@ func release() -> void:
 	var rd := RenderingServer.get_rendering_device()
 	if rd:
 		_free_history(rd)
+		for rid: RID in _reflection_pipelines + _reflection_shaders:
+			rd.free_rid(rid)
+		_reflection_pipelines.clear()
+		_reflection_shaders.clear()
 		for rid: RID in [_up_pipeline, _up_shader, _light_buffer, _pipeline, _resolve_pipeline, _shader, _resolve_shader, _sampler]:
 			if rid.is_valid():
 				rd.free_rid(rid)
@@ -119,7 +128,7 @@ func _prepare(rd: RenderingDevice) -> bool:
 	if not _resolve_pipeline.is_valid():
 		return false
 	_sampler = rd.sampler_create(RDSamplerState.new())
-	_light_buffer = rd.uniform_buffer_create(112)
+	_light_buffer = rd.uniform_buffer_create(128)
 	return _pipeline.is_valid() and _sampler.is_valid() and _light_buffer.is_valid()
 
 func _uniform(binding: int, kind: RenderingDevice.UniformType, rid: RID) -> RDUniform:
@@ -130,6 +139,63 @@ func _uniform(binding: int, kind: RenderingDevice.UniformType, rid: RID) -> RDUn
 		u.add_id(_sampler)
 	u.add_id(rid)
 	return u
+
+func _prepare_reflections(rd: RenderingDevice) -> bool:
+	for path: String in ["res://addons/hardware_raytracing/reflections.glsl",
+			"res://addons/hardware_raytracing/reflection_apply.glsl"]:
+		var file := load(path) as RDShaderFile
+		var spirv := file.get_spirv() if file else null
+		if not spirv or not spirv.compile_error_compute.is_empty():
+			return false
+		var shader := rd.shader_create_from_spirv(spirv)
+		if not shader.is_valid():
+			return false
+		_reflection_shaders.append(shader)
+		var pipeline := rd.compute_pipeline_create(shader)
+		if not pipeline.is_valid():
+			return false
+		_reflection_pipelines.append(pipeline)
+	return true
+
+# Trace against the finished opaque lighting before changing any color pixels.
+func _reflect(rd: RenderingDevice, full: Vector2i, inputs: Array[RDUniform], values: PackedFloat32Array) -> void:
+	if _reflection_failed:
+		return
+	if _reflection_pipelines.is_empty() and not _prepare_reflections(rd):
+		_reflection_failed = true
+		push_warning("Unable to initialize ray-traced reflections")
+		return
+	var apply: Array[RDUniform] = [
+		_uniform(0, RenderingDevice.UNIFORM_TYPE_IMAGE, inputs[1].get_ids()[0]),
+		_uniform(1, RenderingDevice.UNIFORM_TYPE_IMAGE, inputs[5].get_ids()[0]),
+	]
+	var sets: Array[RID] = [UniformSetCacheRD.get_cache(_reflection_shaders[0], 0, inputs),
+		UniformSetCacheRD.get_cache(_reflection_shaders[1], 0, apply)]
+	for binding in sets:
+		if not binding.is_valid() or not rd.uniform_set_is_valid(binding):
+			return
+	for i in 2:
+		var list := rd.compute_list_begin()
+		rd.compute_list_bind_compute_pipeline(list, _reflection_pipelines[i])
+		rd.compute_list_bind_uniform_set(list, sets[i], 0)
+		if i == 0:
+			rd.compute_list_set_push_constant(list, values.to_byte_array(), 128)
+		rd.compute_list_dispatch(list, ceili(full.x / 8.0), ceili(full.y / 8.0), 1)
+		rd.compute_list_end()
+
+func _scratch_texture(rd: RenderingDevice, buffers: RenderSceneBuffersRD, size: Vector2i, half_res: bool) -> RID:
+	var target := &"half_lighting" if half_res else &"lighting"
+	if not buffers.has_texture(&"hardware_rt", target):
+		var usage := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+		buffers.create_texture(&"hardware_rt", target, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
+			usage, RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
+	var visibility := buffers.get_texture(&"hardware_rt", target)
+	if not rd.texture_is_valid(visibility) or rd.texture_get_format(visibility).texture_type != RenderingDevice.TEXTURE_TYPE_2D:
+		return RID()
+	var format := rd.texture_get_format(visibility)
+	if format.width != size.x or format.height != size.y:
+		return RID()
+	return visibility
 
 func _render_callback(_stage: int, data: RenderData) -> void:
 	if not _frame or _failed:
@@ -159,17 +225,13 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		_valid = false
 		return
 	var full := buffers.get_internal_size()
-	var half_res := _gi.w == 2 and full != Vector2i.ONE and not _up_failed
+	var lighting_enabled := _gi.x > 0 or _params.y > 0 or _sun.w > 0
+	var half_res := lighting_enabled and _gi.w == 2 and full != Vector2i.ONE and not _up_failed
 	var size := (full + Vector2i.ONE) / 2 if half_res else full
-	var target := &"half_lighting" if half_res else &"lighting"
-	if not buffers.has_texture(&"hardware_rt", target):
-		var usage := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
-		buffers.create_texture(&"hardware_rt", target, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
-			usage, RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
-	var visibility := buffers.get_texture(&"hardware_rt", target)
-	if not rd.texture_is_valid(visibility) or rd.texture_get_format(visibility).texture_type != RenderingDevice.TEXTURE_TYPE_2D:
+	var visibility := _scratch_texture(rd, buffers, size, half_res)
+	if not visibility.is_valid():
 		return
-	if not _ensure_history(rd, size):
+	if lighting_enabled and not _ensure_history(rd, size):
 		return
 	var seed := _sequence if _weight >= 0 else 0
 	var lighting := PackedFloat32Array([_sun.x, _sun.y, _sun.z, _sun.w,
@@ -177,9 +239,9 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	var scene_data := data.get_render_scene_data()
 	var projection := scene_data.get_cam_projection()
 	var trace_settings := Vector4(_gi.x, _gi.y, _gi.z, 2 if half_res else 1)
-	for v: Vector4 in [trace_settings, projection.x, projection.y, projection.z, projection.w]:
+	for v: Vector4 in [trace_settings, projection.x, projection.y, projection.z, projection.w, _reflections]:
 		lighting.append_array(PackedFloat32Array([v.x, v.y, v.z, v.w]))
-	if rd.buffer_update(_light_buffer, 0, 112, lighting.to_byte_array()) != OK:
+	if rd.buffer_update(_light_buffer, 0, 128, lighting.to_byte_array()) != OK:
 		return
 	var uniforms: Array[RDUniform] = [
 		_uniform(0, RenderingDevice.UNIFORM_TYPE_ACCELERATION_STRUCTURE, tlas),
@@ -189,6 +251,29 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		_uniform(4, RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, _light_buffer),
 		_uniform(5, RenderingDevice.UNIFORM_TYPE_IMAGE, color),
 	]
+	var reflection_inputs: Array[RDUniform] = []
+	if _reflections.x > 0:
+		# Reuse the full-size lighting scratch texture once the resolve is done.
+		reflection_inputs = uniforms.duplicate()
+		if half_res:
+			var scratch := _scratch_texture(rd, buffers, full, false)
+			if scratch.is_valid():
+				reflection_inputs[1] = _uniform(1, RenderingDevice.UNIFORM_TYPE_IMAGE, scratch)
+			else:
+				reflection_inputs.clear()
+	var inv := projection.inverse()
+	var cam := scene_data.get_cam_transform()
+	var values := PackedFloat32Array()
+	for v: Vector4 in [inv.x, inv.y, inv.z, inv.w,
+			Vector4(cam.basis.x.x, cam.basis.x.y, cam.basis.x.z, cam.origin.x),
+			Vector4(cam.basis.y.x, cam.basis.y.y, cam.basis.y.z, cam.origin.y),
+			Vector4(cam.basis.z.x, cam.basis.z.y, cam.basis.z.z, cam.origin.z), _params]:
+		values.append_array(PackedFloat32Array([v.x, v.y, v.z, v.w]))
+	if not lighting_enabled:
+		_valid = false
+		if not reflection_inputs.is_empty():
+			_reflect(rd, full, reflection_inputs, values)
+		return
 	var bindings := UniformSetCacheRD.get_cache(_shader, 0, uniforms)
 	if not bindings.is_valid() or not rd.uniform_set_is_valid(bindings):
 		return
@@ -225,14 +310,6 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		up = UniformSetCacheRD.get_cache(_up_shader, 0, uniforms)
 		if not up.is_valid() or not rd.uniform_set_is_valid(up):
 			return
-	var inv := projection.inverse()
-	var cam := scene_data.get_cam_transform()
-	var values := PackedFloat32Array()
-	for v: Vector4 in [inv.x, inv.y, inv.z, inv.w,
-			Vector4(cam.basis.x.x, cam.basis.x.y, cam.basis.x.z, cam.origin.x),
-			Vector4(cam.basis.y.x, cam.basis.y.y, cam.basis.y.z, cam.origin.y),
-			Vector4(cam.basis.z.x, cam.basis.z.y, cam.basis.z.z, cam.origin.z), _params]:
-		values.append_array(PackedFloat32Array([v.x, v.y, v.z, v.w]))
 	# Both clip spaces use viewport Y down, matching the shader's texel coordinates.
 	if projection.y.y > 0:
 		projection = Projection(Vector4(1,0,0,0), Vector4(0,-1,0,0), Vector4(0,0,1,0), Vector4(0,0,0,1)) * projection
@@ -278,6 +355,8 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		rd.compute_list_set_push_constant(list, resolve_values.to_byte_array(), 128)
 		rd.compute_list_dispatch(list, ceili(full.x / 8.0), ceili(full.y / 8.0), 1)
 	rd.compute_list_end()
+	if not reflection_inputs.is_empty():
+		_reflect(rd, full, reflection_inputs, values)
 	_history.reverse()
 	_previous_projection = projection
 	_previous_camera = cam
