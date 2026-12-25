@@ -12,6 +12,16 @@ its orange light also reaches nearby rocks.
 Drag across the boulder to reveal the orange light bouncing off the lava.
 Switch between diffuse GI, the full lighting stack and SSAO versus ray-traced AO.
 
+## [Drag to compare ray-traced reflections](https://scottdavis.github.io/godot_hardware_raytracing/#reflections)
+
+[![Courtyard reflections off and on with FPS and VRAM](docs/reflections-poster.jpg)](https://scottdavis.github.io/godot_hardware_raytracing/#reflection-film)
+
+[Watch the 12-second comparison with FPS and VRAM](https://scottdavis.github.io/godot_hardware_raytracing/#reflection-film)
+· [Download the 1080p video](https://raw.githubusercontent.com/scottdavis/godot_hardware_raytracing/main/docs/reflections.mp4)
+
+Follow the gold band on the rolling ball and its reflection in the floor.
+Both views use the same camera path and lighting. Only ray-traced reflections change.
+
 ## [Watch SSAO vs. ray-traced AO with FPS and VRAM](https://scottdavis.github.io/godot_hardware_raytracing/#film)
 
 [![Side-by-side video with Godot SSAO on the left and ray-traced AO on the right, including FPS and VRAM](docs/ao-poster.jpg)](https://scottdavis.github.io/godot_hardware_raytracing/#film)
