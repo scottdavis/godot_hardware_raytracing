@@ -565,7 +565,7 @@ func _build_hud() -> void:
 	_samples_slider.value_changed.connect(_on_samples_changed)
 
 	_status_notice = Label.new()
-	_status_notice.text = "Hardware RT AO unsupported on this GPU/driver."
+	_status_notice.text = str(_ao.call(&"support_message")) if _ao else "AO unavailable."
 	_status_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_notice.add_theme_font_size_override("font_size", 11)
 	_status_notice.add_theme_color_override("font_color", Color(0.95, 0.56, 0.48))

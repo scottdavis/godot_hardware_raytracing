@@ -10,20 +10,40 @@ extends Node
 @export_range(1, 32) var samples := 8
 
 const Effect = preload("res://addons/hardware_raytracing/ao_effect.gd")
-var _geometry := RtGeometry.new()
+var _geometry: RefCounted
 var _effect: Effect
 var _camera: Camera3D
 var _previous: Compositor
 var _attached: Compositor
 
+# An open editor can retain an older native library after an update. Avoid
+# resolving native class names at parse time so the scene can explain why.
+func support_message() -> String:
+	if not ClassDB.class_exists(&"RtGeometry") or not ClassDB.can_instantiate(&"RtGeometry"):
+		return "Rust extension unavailable. Build the plugin and restart Godot."
+	if not ClassDB.class_exists(&"RtFrame") or not ClassDB.class_exists(&"RtRenderScene") \
+			or not ClassDB.can_instantiate(&"RtRenderScene") \
+			or not ClassDB.class_has_method(&"RtGeometry", &"snapshot") \
+			or not ClassDB.class_has_method(&"RtRenderScene", &"update_scene"):
+		return "Older Rust extension loaded. Restart Godot. If this persists, rebuild the plugin."
+	if not _geometry:
+		_geometry = ClassDB.instantiate(&"RtGeometry") as RefCounted
+	if RenderingServer.get_current_rendering_method() != "forward_plus" or not _geometry.call(&"is_supported"):
+		return "Use Vulkan Forward+ on a GPU with hardware ray queries."
+	return ""
+
 func is_supported() -> bool:
-	return RenderingServer.get_current_rendering_method() == "forward_plus" and _geometry.is_supported()
+	return support_message().is_empty()
 
 func _ready() -> void:
 	_camera = get_parent() as Camera3D
-	if not _camera or not is_supported():
+	var reason := support_message()
+	if not _camera or not reason.is_empty():
+		if not reason.is_empty() and DisplayServer.get_name() != "headless":
+			push_warning(reason)
 		set_process(false)
 		return
+	set_process(true)
 	_previous = _camera.compositor
 	var source := _previous
 	if source == null:
@@ -49,7 +69,7 @@ func _process(_delta: float) -> void:
 	var running := active and strength > 0.0 and is_instance_valid(scene_root) and scene_root.is_inside_tree()
 	_effect.enabled = running
 	if running:
-		var frame := _geometry.snapshot(scene_root)
+		var frame: RefCounted = _geometry.call(&"snapshot", scene_root)
 		var params := Vector4(maxf(radius, 0.05), clampf(strength, 0, 1), maxf(0.001, bias), clampi(samples, 1, 32))
 		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params))
 
@@ -62,5 +82,5 @@ func _exit_tree() -> void:
 		_effect = null
 		_attached = null
 		_previous = null
-	_geometry.clear_cache()
+	_geometry = null
 	request_ready()

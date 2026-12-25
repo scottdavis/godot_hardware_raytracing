@@ -1,9 +1,9 @@
 extends CompositorEffect
 
 # All mutable GPU state and frame handoffs live on the rendering thread.
-var _frame: RtFrame
+var _frame: RefCounted
 var _params: Vector4
-var _scene: RtRenderScene
+var _scene: RefCounted
 var _shader := RID()
 var _pipeline := RID()
 var _resolve_shader := RID()
@@ -17,7 +17,7 @@ func _init() -> void:
 	access_resolved_color = true
 	access_resolved_depth = true
 
-func receive(frame: RtFrame, params: Vector4) -> void:
+func receive(frame: RefCounted, params: Vector4) -> void:
 	_frame = frame
 	_params = params
 
@@ -56,7 +56,7 @@ func _prepare(rd: RenderingDevice) -> bool:
 	if not _resolve_pipeline.is_valid():
 		return false
 	_sampler = rd.sampler_create(RDSamplerState.new())
-	_scene = RtRenderScene.new()
+	_scene = ClassDB.instantiate(&"RtRenderScene") as RefCounted
 	return _pipeline.is_valid() and _sampler.is_valid()
 
 func _uniform(binding: int, kind: RenderingDevice.UniformType, rid: RID) -> RDUniform:
@@ -89,7 +89,7 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		_failed = true
 		push_error("Unable to initialize ray-traced AO")
 		return
-	var tlas := _scene.update_scene(rd, _frame)
+	var tlas: RID = _scene.call(&"update_scene", rd, _frame)
 	if not tlas.is_valid():
 		return
 	var size := buffers.get_internal_size()
