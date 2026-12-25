@@ -54,7 +54,24 @@ func run() -> void:
 	if not effect.get("temporal") or effect.get("sun_strength") <= 0:
 		fail("Unable to restore defaults")
 		return
-	print("PASS courtyard sunlight, temporal and AO controls")
+	var sun_strength := demo.get("_sun_strength_slider") as HSlider
+	var ao_strength := demo.get("_strength_slider") as HSlider
+	sun_strength.value = 0
+	ao_strength.value = 0
+	if effect.get("strength") != 0 or effect.get("sun_strength") != 0:
+		fail("Zero strength did not disable both effects")
+		return
+	await press(KEY_S)
+	await press(KEY_SPACE)
+	if sun_strength.value <= 0 or ao_strength.value <= 0:
+		fail("Hotkeys did not restore the sliders after zero strength")
+		return
+	await press(KEY_S)
+	sun_strength.value = 0.37
+	if not is_equal_approx(effect.get("sun_strength"), 0.37):
+		fail("Dragging the sun slider did not re-enable the effect")
+		return
+	print("PASS courtyard sunlight, temporal, AO and slider controls")
 	quit()
 
 func fail(message: String) -> void:
