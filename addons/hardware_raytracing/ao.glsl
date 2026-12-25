@@ -11,7 +11,7 @@ layout(set = 0, binding = 3) uniform sampler2D normal_roughness_tex;
 layout(set = 0, binding = 4, std140) uniform SunParams {
 	vec4 sun;      // xyz = normalized world direction toward sun, w = strength (0 = disabled)
 	vec4 settings; // x = tan(angular_radius), y = max ray distance, z = ray count (1..8), w = frame seed (0 = temporal off)
-	vec4 gi; // strength, maximum length, rays, reserved
+	vec4 gi; // strength, maximum length, rays, pixel stride
 	mat4 projection;
 } sun_ubo;
 layout(rgba16f, set = 0, binding = 5) uniform readonly restrict image2D opaque_color;
@@ -74,20 +74,23 @@ vec3 radiance_at(vec3 hit, vec3 direction, ivec2 size) {
 	if (depth <= 0.0) return vec3(0);
 	vec4 surface = pc.inverse_projection * vec4(0,0,depth,1);
 	float tolerance = max(0.015, abs(hit.z) * 0.004);
-	if (abs(surface.z / surface.w - hit.z) > tolerance) return vec3(0);
 	vec3 n = texelFetch(normal_roughness_tex, p, 0).xyz * 2.0 - 1.0;
+	vec3 eye = sun_ubo.projection[3][3] == 0.0 ? normalize(-hit) : vec3(0,0,1);
+	tolerance /= clamp(abs(dot(n, eye)), 0.25, 1.0);
+	if (abs(surface.z / surface.w - hit.z) > tolerance) return vec3(0);
 	if (dot(n, direction) >= 0.0) return vec3(0);
 	return clamp(imageLoad(opaque_color, p).rgb, vec3(0), vec3(12));
 }
 
 void main() {
-	ivec2 size = imageSize(visibility);
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = textureSize(depth_tex, 0);
+	ivec2 site = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 pixel = site * int(sun_ubo.gi.w);
 	if (any(greaterThanEqual(pixel, size))) {
 		return;
 	}
 
-	imageStore(visibility, pixel, vec4(1.0, 0.0, 0.0, 0.0));
+	imageStore(visibility, site, vec4(1.0, 0.0, 0.0, 0.0));
 	float depth = texelFetch(depth_tex, pixel, 0).r;
 	if (depth <= 0.0) {
 		return;
@@ -247,5 +250,5 @@ void main() {
 		// Cosine-weighted sampling cancels the Lambertian cosine / pi.
 		indirect *= sun_ubo.gi.x / float(count);
 	}
-	imageStore(visibility, pixel, vec4(ao * sun_vis, indirect));
+	imageStore(visibility, site, vec4(ao * sun_vis, indirect));
 }

@@ -45,6 +45,7 @@ func run() -> void:
 	emitter.material_override = mat
 	var effect := AO.new()
 	effect.scene_root = world
+	effect.half_resolution = "--half" in OS.get_cmdline_user_args()
 	effect.strength = 0.0
 	effect.gi_samples = 8
 	camera.add_child(effect)

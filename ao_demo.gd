@@ -110,6 +110,8 @@ func _ready() -> void:
 		_build_scene()
 	_update_camera_transform()
 	_setup_ray_traced_ao()
+	if _caldera and not _ao_supported:
+		_caldera.add_fallback_lights()
 	_build_hud()
 	_sync_hud_state()
 
@@ -407,6 +409,7 @@ func _setup_ray_traced_ao() -> void:
 
 	_ao = ao_instance as Node
 	_ao.set("scene_root", _scene_root)
+	_ao.set("half_resolution", true)
 	_ao.set("sun", _key_light)
 	_ao.set("gi_strength", 1.3 if _caldera else 0.6)
 	_ao.set("active", true)
@@ -584,7 +587,7 @@ func _toggle_sun() -> void:
 
 
 func _toggle_gi() -> void:
-	if not _ao_supported:
+	if not _ao_supported or _ao == null:
 		return
 	_gi_enabled = not _gi_enabled
 	_ao.set("gi_strength", (1.3 if _caldera else 0.6) if _gi_enabled else 0.0)

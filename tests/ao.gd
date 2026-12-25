@@ -54,6 +54,17 @@ func run() -> void:
 	var before := await capture()
 	ao.active = true
 	var after := await capture()
+	ao.half_resolution = true
+	ao.samples = 2
+	DisplayServer.window_set_size(Vector2i(801, 801))
+	var fast := await capture()
+	if fast.get_size() != Vector2i(801, 801) or absf(patch(fast, 0.6, 0.35) - patch(after, 0.6, 0.35)) > 0.05:
+		push_error("Half-resolution contact mismatch after odd-sized resize")
+		quit(1)
+		return
+	DisplayServer.window_set_size(before.get_size())
+	ao.half_resolution = false
+	ao.samples = 32
 	box.position.y = -0.9
 	var moved := await capture()
 	# Perspective camera with a rotated and translated world. Use a wider

@@ -53,12 +53,14 @@ float view_depth(float z, vec3 coeff) {
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 size = imageSize(color_image);
+    ivec2 full_size = imageSize(color_image);
+    ivec2 size = textureSize(visibility, 0);
+    int stride = size == full_size ? 1 : 2;
     if (any(greaterThanEqual(p, size))) {
         return;
     }
 
-    float depth = texelFetch(depth_tex, p, 0).r;
+    float depth = texelFetch(depth_tex, p * stride, 0).r;
     if (depth <= 0.0) {
         imageStore(next_history, p, vec4(1.0, 0.0, 0.0, 0.0));
         imageStore(next_gi, p, vec4(0.0));
@@ -67,7 +69,7 @@ void main() {
 
     vec3 coeff = vec3(pc.camera_x.w, pc.camera_y.w, pc.camera_z.w);
     float distance_z = view_depth(depth, coeff);
-    vec3 raw_n = texelFetch(normals, p, 0).xyz;
+    vec3 raw_n = texelFetch(normals, p * stride, 0).xyz;
     vec3 view_n = raw_n * 2.0 - 1.0;
     float view_n_len2 = dot(view_n, view_n);
     vec3 world_n = vec3(0.0, 1.0, 0.0);
@@ -98,14 +100,15 @@ void main() {
     bool has_dy = false;
 
     // Bilateral filter only visibility and indirect GI. Never blur the underlying color.
-    for (int y = -2; y <= 2; ++y) {
-        for (int x = -2; x <= 2; ++x) {
+    int radius = stride == 2 ? 1 : 2;
+    for (int y = -radius; y <= radius; ++y) {
+        for (int x = -radius; x <= radius; ++x) {
             ivec2 q = clamp(p + ivec2(x, y), ivec2(0), size - 1);
-            float z = texelFetch(depth_tex, q, 0).r;
+            float z = texelFetch(depth_tex, q * stride, 0).r;
             if (z <= 0.0) {
                 continue;
             }
-            vec3 dn = texelFetch(normals, q, 0).xyz - raw_n;
+            vec3 dn = texelFetch(normals, q * stride, 0).xyz - raw_n;
             float dz = abs(view_depth(z, coeff) - distance_z);
             float edge_w = exp2(-64.0 * dz / distance_z - 48.0 * dot(dn, dn));
             float w = exp2(-0.36 * float(x * x + y * y)) * edge_w;
@@ -153,7 +156,7 @@ void main() {
     vec3 resolved_gi = spatial_gi;
     float max_weight = (pc.settings.x > 0.0) ? min(pc.settings.x, 0.95) : 0.0;
     if (max_weight > 0.0 && valid_normal) {
-        vec2 uv = (vec2(p) + 0.5) / vec2(size);
+        vec2 uv = (vec2(p * stride) + 0.5) / vec2(full_size);
         vec4 prev_clip = pc.prev_clip_from_current_clip * vec4(uv * 2.0 - 1.0, depth, 1.0);
         if (prev_clip.w > 1e-6) {
             vec3 prev_ndc = prev_clip.xyz / prev_clip.w;
@@ -166,7 +169,7 @@ void main() {
                 float tolerance = max(0.002, expected * clamp(0.015 + 1.5 * slope / distance_z, 0.015, 0.06));
 
                 // Reject each bilinear tap independently before combining history.
-                vec2 position = prev_uv * vec2(size) - 0.5;
+                vec2 position = (prev_uv * vec2(full_size) - 0.5) / float(stride);
                 ivec2 base = ivec2(floor(position));
                 vec2 f = fract(position);
                 float total = 0.0;
@@ -216,20 +219,8 @@ void main() {
 
     imageStore(next_history, p, vec4(resolved_ao, distance_z, oct_n));
     imageStore(next_gi, p, vec4(resolved_gi, 0.0));
+    if (stride == 2) return; // Reconstruct lighting before composition.
     vec4 color = imageLoad(color_image, p);
-    vec3 composed = color.rgb * resolved_ao;
-    if (any(greaterThan(resolved_gi, vec3(0.0)))) {
-        // Approximate receiver diffuse reflectance from post-opaque linear color,
-        // preserving chromaticity with a bounded nonzero floor for dark/shadowed surfaces.
-        vec3 c = max(color.rgb, vec3(0.0));
-        float peak = max(c.r, max(c.g, c.b));
-        vec3 reflectance = vec3(0.15);
-        if (peak > 1e-4 && !any(isnan(c)) && !any(isinf(c))) {
-            float refl_scale = clamp(peak / (peak + 0.5), 0.15, 0.85);
-            vec3 tint = mix(vec3(1.0), c / peak, smoothstep(0.0, 0.15, peak));
-            reflectance = clamp(tint * refl_scale, vec3(0.04), vec3(0.85));
-        }
-        composed += resolved_gi * reflectance;
-    }
-    imageStore(color_image, p, vec4(composed, color.a));
+    // No albedo buffer. Use the same diffuse reflectance in light and shade.
+    imageStore(color_image, p, vec4(color.rgb * resolved_ao + 0.22 * resolved_gi, color.a));
 }

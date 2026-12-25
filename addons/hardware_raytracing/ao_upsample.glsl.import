@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cxm6uh1thv4mm"
+path="res://.godot/imported/ao_upsample.glsl-d67f5d902207cc8f9672cb93c2cf9493.res"
+
+[deps]
+
+source_file="res://addons/hardware_raytracing/ao_upsample.glsl"
+dest_files=["res://.godot/imported/ao_upsample.glsl-d67f5d902207cc8f9672cb93c2cf9493.res"]
+
+[params]
+

@@ -4,6 +4,8 @@ extends Node
 ## Attach to a Camera3D and choose the subtree containing opaque occluders.
 @export var scene_root: Node3D
 @export var active := true
+## Trace and denoise one sample site per 2x2 pixels, then reconstruct at full resolution.
+@export var half_resolution := false
 @export_range(0.05, 10.0) var radius := 1.5
 @export_range(0.0, 1.0) var strength := 0.85
 @export_range(0.001, 0.1) var bias := 0.012
@@ -98,7 +100,7 @@ func _process(_delta: float) -> void:
 		var params := Vector4(maxf(radius, 0.05), clampf(strength, 0, 1), maxf(0.001, bias), clampi(samples, 1, 32))
 		var settings := Vector4(tan(deg_to_rad(clampf(sun_angle, 0, 10))), maxf(0.1, sun_distance), clampi(sun_samples, 1, 8), 0)
 		var weight := clampf(history_weight, 0, 0.95) if temporal else -1.0
-		var gi := Vector4(clampf(gi_strength, 0, 4), maxf(gi_distance, 0.1), clampi(gi_samples, 1, 16), 0)
+		var gi := Vector4(clampf(gi_strength, 0, 4), maxf(gi_distance, 0.1), clampi(gi_samples, 1, 16), 2 if half_resolution else 1)
 		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params, light, settings, gi, weight, Engine.get_process_frames()))
 
 # Bind the resource itself so a queued render-thread call keeps it alive.

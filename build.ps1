@@ -1,11 +1,13 @@
+param([switch]$DebugBuild)
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
-    cargo build --locked
+    $profile = if ($DebugBuild) { "debug" } else { "release" }
+    if ($DebugBuild) { cargo build --locked } else { cargo build --locked --release }
     if ($LASTEXITCODE -ne 0) { throw "Cargo build failed" }
     $bin = "addons/hardware_raytracing/bin"
     New-Item -ItemType Directory -Force $bin | Out-Null
-    Copy-Item target/debug/godot_rt.dll $bin
+    Copy-Item "target/$profile/godot_rt.dll" $bin
 } finally {
     Pop-Location
 }

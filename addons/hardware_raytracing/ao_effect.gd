@@ -8,6 +8,9 @@ var _shader := RID()
 var _pipeline := RID()
 var _resolve_shader := RID()
 var _resolve_pipeline := RID()
+var _up_failed := false
+var _up_shader := RID()
+var _up_pipeline := RID()
 var _sampler := RID()
 var _gi := Vector4.ZERO
 var _sun := Vector4.ZERO
@@ -35,7 +38,7 @@ func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vecto
 	_stamp = stamp
 	if (_params.y > 0) != (params.y > 0) or (_sun.w > 0) != (light.w > 0) or (_weight > 0) != (weight > 0):
 		_valid = false
-	if _gi != gi:
+	if (_gi.x > 0) != (gi.x > 0) or _gi.w != gi.w:
 		_valid = false
 	_gi = gi
 	_sun = light
@@ -80,9 +83,11 @@ func release() -> void:
 	var rd := RenderingServer.get_rendering_device()
 	if rd:
 		_free_history(rd)
-		for rid: RID in [_light_buffer, _pipeline, _resolve_pipeline, _shader, _resolve_shader, _sampler]:
+		for rid: RID in [_up_pipeline, _up_shader, _light_buffer, _pipeline, _resolve_pipeline, _shader, _resolve_shader, _sampler]:
 			if rid.is_valid():
 				rd.free_rid(rid)
+	_up_shader = RID()
+	_up_pipeline = RID()
 	_light_buffer = RID()
 	_resolve_shader = RID()
 	_resolve_pipeline = RID()
@@ -153,12 +158,15 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	if not tlas.is_valid():
 		_valid = false
 		return
-	var size := buffers.get_internal_size()
-	if not buffers.has_texture(&"hardware_rt", &"visibility"):
+	var full := buffers.get_internal_size()
+	var half_res := _gi.w == 2 and full != Vector2i.ONE and not _up_failed
+	var size := (full + Vector2i.ONE) / 2 if half_res else full
+	var target := &"half_lighting" if half_res else &"lighting"
+	if not buffers.has_texture(&"hardware_rt", target):
 		var usage := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
-		buffers.create_texture(&"hardware_rt", &"visibility", RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
+		buffers.create_texture(&"hardware_rt", target, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 			usage, RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
-	var visibility := buffers.get_texture(&"hardware_rt", &"visibility")
+	var visibility := buffers.get_texture(&"hardware_rt", target)
 	if not rd.texture_is_valid(visibility) or rd.texture_get_format(visibility).texture_type != RenderingDevice.TEXTURE_TYPE_2D:
 		return
 	if not _ensure_history(rd, size):
@@ -168,7 +176,8 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		_settings.x, _settings.y, _settings.z, seed])
 	var scene_data := data.get_render_scene_data()
 	var projection := scene_data.get_cam_projection()
-	for v: Vector4 in [_gi, projection.x, projection.y, projection.z, projection.w]:
+	var trace_settings := Vector4(_gi.x, _gi.y, _gi.z, 2 if half_res else 1)
+	for v: Vector4 in [trace_settings, projection.x, projection.y, projection.z, projection.w]:
 		lighting.append_array(PackedFloat32Array([v.x, v.y, v.z, v.w]))
 	if rd.buffer_update(_light_buffer, 0, 112, lighting.to_byte_array()) != OK:
 		return
@@ -193,6 +202,28 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	var resolve := UniformSetCacheRD.get_cache(_resolve_shader, 0, uniforms)
 	if not resolve.is_valid() or not rd.uniform_set_is_valid(resolve):
 		return
+	var up := RID()
+	if half_res:
+		if not _up_pipeline.is_valid():
+			var file: RDShaderFile = load("res://addons/hardware_raytracing/ao_upsample.glsl")
+			var spirv := file.get_spirv() if file else null
+			if not spirv or not spirv.compile_error_compute.is_empty():
+				_up_failed = true
+				push_warning("RT upsampling unavailable, switching to full resolution")
+				return
+			_up_shader = rd.shader_create_from_spirv(spirv)
+			if _up_shader.is_valid():
+				_up_pipeline = rd.compute_pipeline_create(_up_shader)
+			if not _up_pipeline.is_valid():
+				_up_failed = true
+				push_warning("RT upsampling pipeline unavailable, switching to full resolution")
+				return
+		uniforms.resize(5)
+		uniforms[0] = _uniform(0, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, _history[3])
+		uniforms[4] = _uniform(4, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, _history[2])
+		up = UniformSetCacheRD.get_cache(_up_shader, 0, uniforms)
+		if not up.is_valid() or not rd.uniform_set_is_valid(up):
+			return
 	var inv := projection.inverse()
 	var cam := scene_data.get_cam_transform()
 	var values := PackedFloat32Array()
@@ -237,6 +268,14 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	rd.compute_list_bind_uniform_set(list, resolve, 0)
 	rd.compute_list_set_push_constant(list, resolve_values.to_byte_array(), 128)
 	rd.compute_list_dispatch(list, ceili(size.x / 8.0), ceili(size.y / 8.0), 1)
+	if half_res:
+		rd.compute_list_end()
+		list = rd.compute_list_begin()
+		rd.compute_list_bind_compute_pipeline(list, _up_pipeline)
+		rd.compute_list_bind_uniform_set(list, up, 0)
+		resolve_values[28] = _gi.x
+		rd.compute_list_set_push_constant(list, resolve_values.to_byte_array(), 128)
+		rd.compute_list_dispatch(list, ceili(full.x / 8.0), ceili(full.y / 8.0), 1)
 	rd.compute_list_end()
 	_history.reverse()
 	_previous_projection = projection

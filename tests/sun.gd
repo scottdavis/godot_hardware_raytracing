@@ -60,6 +60,7 @@ func run() -> void:
 	world.add_child(sun)
 	var ao := AO.new()
 	ao.scene_root = world
+	ao.half_resolution = "--half" in OS.get_cmdline_user_args()
 	ao.sun = sun
 	ao.strength = 0.0
 	ao.sun_strength = 0.8

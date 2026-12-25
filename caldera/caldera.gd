@@ -124,6 +124,18 @@ func _place(index: int, x: float, z: float, factor: float, yaw: float) -> void:
 	rock.scale = Vector3(factor, factor * _rng.randf_range(0.86, 1.1), factor)
 	add_child(rock)
 
+# Raster-only devices have no emissive bounce. Keep G a clean comparison on RT.
+func add_fallback_lights() -> void:
+	for i in 8:
+		var z := 4.0 - i * 1.8
+		var lamp := OmniLight3D.new()
+		lamp.position = Vector3(_stream_x(z), 0.36, z)
+		lamp.omni_range = 3.25
+		lamp.light_color = Color("ff510d")
+		lamp.light_energy = 3.1
+		lamp.light_specular = 0.45
+		add_child(lamp)
+
 func _stream_x(z: float) -> float:
 	return 1.65 + sin(z * 0.74 + 0.5) * 1.45 + sin(z * 1.7) * 0.32
 
