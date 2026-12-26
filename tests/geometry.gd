@@ -57,7 +57,46 @@ func run() -> void:
 	if mixed.call(&"reflection_materials") != PackedFloat32Array([0, 0, 0, 0]):
 		fail("Multiple surfaces require one explicit instance color")
 		return
+	if mixed.call(&"has_transmissive") or not mixed.call(&"transmission_materials").is_empty():
+		fail("All-opaque multi-surface mesh must stay on the opaque fast path")
+		return
+	# Turning surface 1 into transmissive glass splits the multi-surface mesh into
+	# one opaque group instance + one transmissive surface instance.
+	var glass := StandardMaterial3D.new()
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+	glass.albedo_color = Color(0.2, 0.8, 0.8, 0.4)
+	glass.roughness = 0.08
+	first.set_surface_override_material(1, glass)
+	var split_frame: RefCounted = rt.call(&"snapshot_with_materials", parent, 0.18)
+	var split_trans: PackedFloat32Array = split_frame.call(&"transmission_materials")
+	if not split_frame.call(&"has_transmissive") or split_trans.size() != 8 or split_trans[3] != 0.0 or split_trans[7] != 1.0:
+		fail("Expected opaque + transmissive split for multi-surface glass: %s" % [split_trans])
+		return
+	first.set_surface_override_material(1, null)
+	# Alpha-scissor cutout must not classify as transmissive.
+	var cutout := StandardMaterial3D.new()
+	cutout.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	cutout.albedo_color = Color(1.0, 1.0, 1.0, 0.4)
 	first.mesh = mesh
+	first.material_override = cutout
+	var cutout_frame: RefCounted = rt.call(&"snapshot", parent)
+	if cutout_frame.call(&"has_transmissive"):
+		fail("ALPHA_SCISSOR material must not classify as transmissive")
+		return
+	# Explicit rt_transmission_color overrides custom shaders; black forces opaque.
+	first.material_override = ShaderMaterial.new()
+	first.set_meta(&"rt_transmission_color", Color(0.2, 0.6, 0.5))
+	var meta_frame: RefCounted = rt.call(&"snapshot", parent)
+	var meta_trans: PackedFloat32Array = meta_frame.call(&"transmission_materials")
+	if not meta_frame.call(&"has_transmissive") or meta_trans.size() != 4 or not is_equal_approx(meta_trans[1], 0.6):
+		fail("Expected rt_transmission_color metadata to mark ShaderMaterial transmissive: %s" % [meta_trans])
+		return
+	first.set_meta(&"rt_transmission_color", Color(0.0, 0.0, 0.0))
+	if rt.call(&"snapshot", parent).call(&"has_transmissive"):
+		fail("Black rt_transmission_color must force opaque")
+		return
+	first.remove_meta(&"rt_transmission_color")
+	first.material_override = null
 	parent.hide()
 	if not rt.collect_faces(root).is_empty() or mesh.changed.get_connections().size() != before:
 		fail("Invisible subtrees should release cached geometry")

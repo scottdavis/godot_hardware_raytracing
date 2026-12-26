@@ -167,6 +167,65 @@ because the compositor lacks metallic data. Metals can look too dim or lack
 their tint. Reflections add to existing environment and probe highlights.
 Disable screen-space reflections to avoid doubling the same highlights.
 
+## Ray-traced transparency (glass and water)
+
+Rays can traverse bounded transmissive surfaces (glass and water) instead of
+stopping as opaque blockers, while opaque-only scenes remain on the hardware
+`gl_RayFlagsOpaqueEXT` fast path automatically.
+
+- **Automatic `BaseMaterial3D` classification:** Shaded dielectric materials
+  (`blend_mode == MIX`, `metallic < 0.5`, no billboard/proximity/pixel-alpha fade)
+  with `TRANSPARENCY_ALPHA` or `TRANSPARENCY_ALPHA_DEPTH_PRE_PASS` (including
+  glTF glass imports, `0.01 < albedo.a < 0.99`, `roughness <= 0.6`), or with
+  `refraction_enabled`, are marked non-opaque (`FORCE_NO_OPAQUE_BIT`) in the TLAS.
+  Multi-surface meshes with both opaque and glass surfaces keep all opaque surfaces
+  in one opaque BLAS/instance and split out each transmissive surface into its own
+  transmissive instance.
+- **Explicit custom-shader override:** Custom `ShaderMaterial` water or glass
+  meshes can set a linear RGB transmittance `[0..1]` per channel on the
+  `MeshInstance3D`: `mesh.set_meta("rt_transmission_color", Color(0.2, 0.7, 0.65))`.
+  Setting `Color(0, 0, 0)` explicitly forces a mesh opaque.
+- **What stays excluded/opaque:** Alpha cutouts (`TRANSPARENCY_ALPHA_SCISSOR`,
+  `TRANSPARENCY_ALPHA_HASH`), additive/subtractive/multiplicative blends, unshaded
+  VFX/billboards, and untagged custom shaders are never marked transmissive.
+- **Per-ray behavior and bounds:** Up to `max_transmissive_hits` (1..4, default 4;
+  capped at 16 candidate steps) distinct transmissive instances are traversed per
+  ray, deduplicating repeated hits on the same instance (such as front/back faces
+  of a thin glass slab). Reflections and diffuse GI attenuate and tint light from
+  opaque surfaces behind the glass/water by the product of per-channel transmission
+  colors (with reflections also compositing front-to-back fallback surface radiance).
+  AO and sun shadows use Rec.709 luminance-weighted transmittance while letting any
+  opaque blocker behind the glass/water fully occlude the ray. Set
+  `ao.transparent_rays = false` to revert to the opaque fast path.
+- **Limitations (vs. full physical refraction):** Rays travel straight through
+  transmissive surfaces without Snell bending, dispersion, total internal reflection,
+  caustics, or per-pixel texture alpha sampling. AO and sun shadow visibility remain
+  scalar rather than colored. Multi-surface meshes without `material_override` only
+  split transmissive `BaseMaterial3D` surfaces; custom shader overrides apply per
+  `MeshInstance3D`. Older native libraries without `has_transmissive` /
+  `transmission_materials` stay ABI-compatible and run the opaque fast path.
+
+## Animated characters and metallic reflections
+
+- **Live CPU skinning & `SkeletonModifier3D` capture:** Skinned `MeshInstance3D`
+  nodes (or proxies with `rt_skin` / `rt_skeleton` metadata, gated on
+  `RtGeometry.supports_skinned_proxies()`) are posed on CPU with bounded LRU
+  rest-mesh, bind-map, and posed-mesh caches (invalidated on `Mesh.changed`,
+  `Skin.changed`, and `Skeleton3D.bone_list_changed`). For rigs with
+  `SkeletonModifier3D` children, final global bone poses are captured during
+  `skeleton_updated` — the same moment `BoneAttachment3D` syncs equipment — with
+  bounded frame-age staleness and clean signal disconnection on hide/free.
+  Both `BLEND_SHAPE_MODE_NORMALIZED` and `BLEND_SHAPE_MODE_RELATIVE` are supported.
+- **Metallic F0 & texture sampling bounds:** `CompressedTexture2D` (`.ctex`
+  `GST2` v1) textures are sampled directly from CPU mipmaps via `FileAccess`
+  with zero GPU sync. Because `ImageTexture.get_image()` invokes
+  `RenderingServer.texture_2d_get()` (GPU/render-thread sync), `ImageTexture`
+  sampling is explicitly bounded to small textures (`<= 256x256` pixels) and
+  capped per snapshot frame (`<= 8` new readbacks/frame); larger runtime
+  textures skip readback and should use `CompressedTexture2D` or explicit
+  `rt_reflection_color` / `rt_surface_material` metadata. Texture and metallic
+  parameter caches use single-entry LRU eviction (no cache-wide flush cliffs).
+
 ## Add ambient occlusion and sunlight to a camera
 
 Attach a RayTracedAO node to a Camera3D and set its scene_root to a small
@@ -236,9 +295,10 @@ resolution reduces this working set by 75%.
 This pass multiplies the already-lit scene color, so shadows
 can also dim ambient light, other lights and emission. It does not replace
 the directional light calculation inside Forward+. Moving objects have no
-per-object motion vectors and can show residual trails. Keep transparent
-geometry outside the traced subtree. Alpha testing, skinning and view-layer
-filtering are unsupported.
+per-object motion vectors and can show residual trails. Keep alpha-cutout foliage,
+particles and unrelated transparent effects outside the traced subtree; glass and
+water surfaces can be included for bounded ray transmission. Alpha testing,
+skinning and view-layer filtering are unsupported.
 
 ## Depth diagnostic
 
@@ -306,6 +366,11 @@ godot --rendering-driver vulkan --script tests/ao.gd -- --require-rt --msaa=4
 godot --rendering-driver vulkan --script tests/gi.gd -- --require-rt --msaa=4 --half
 godot --rendering-driver vulkan --script tests/sun.gd -- --require-rt --msaa=4 --half
 godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --msaa=4 --half
+godot --rendering-driver vulkan --script tests/transparency.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/transparency.gd -- --require-rt --msaa=4 --half
+godot --rendering-driver vulkan --script tests/characters_metals.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/characters_metals.gd -- --require-rt --msaa=4 --half
+godot --render-thread separate --rendering-driver vulkan --script tests/characters_metals.gd -- --require-rt --msaa=4 --half
 godot --render-thread separate --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --msaa=4 --half
 godot --rendering-driver vulkan --script tests/ao_benchmark.gd
 ```

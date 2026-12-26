@@ -9,12 +9,17 @@ layout(rgba16f, set = 0, binding = 1) uniform restrict image2D visibility;
 layout(set = 0, binding = 2) uniform sampler2D depth_tex;
 layout(set = 0, binding = 3) uniform sampler2D normal_roughness_tex;
 layout(set = 0, binding = 4, std140) uniform SunParams {
-	vec4 sun;      // xyz = normalized world direction toward sun, w = strength (0 = disabled)
-	vec4 settings; // x = tan(angular_radius), y = max ray distance, z = ray count (1..8), w = frame seed (0 = temporal off)
-	vec4 gi; // strength, maximum length, rays, pixel stride
+	vec4 sun;          // xyz = normalized world direction toward sun, w = strength (0 = disabled)
+	vec4 settings;     // x = tan(angular_radius), y = max ray distance, z = ray count (1..8), w = frame seed (0 = temporal off)
+	vec4 gi;           // strength, maximum length, rays, pixel stride
 	mat4 projection;
+	vec4 reflections;  // reflection settings (shared UBO layout)
+	vec4 transparency; // x = active transmissive instance count (0 = opaque fast path), y = max hits (1..4), zw = reserved
 } sun_ubo;
 layout(rgba16f, set = 0, binding = 5) uniform readonly restrict image2D opaque_color;
+layout(set = 0, binding = 6, std430) readonly buffer InstanceTransmission {
+	vec4 entries[]; // rgb = linear per-channel transmission [0..1], w > 0.5 when transmissive
+} instance_transmission;
 
 layout(push_constant, std430) uniform PushConstants {
 	mat4 inverse_projection;
@@ -28,6 +33,95 @@ const float TWO_PI = 6.28318530717958647692;
 const float GOLDEN_RATIO_CONJUGATE = 0.61803398874989484820;
 const vec2 R2_ALPHA = vec2(0.75487766624669276005, 0.56984029099805326591);
 const vec2 R2_ALPHA_HI = vec2(0.9947302366133866, 0.5164579820065438); // fract(1024.0 * R2_ALPHA)
+const int MAX_TRANSMISSIVE_HITS = 4;
+const int MAX_CANDIDATE_STEPS = 16;
+const vec3 LUMA_WEIGHTS = vec3(0.2126, 0.7152, 0.0722);
+
+bool instance_transmission_of(int instance_id, out vec3 trans_rgb) {
+	trans_rgb = vec3(0.0);
+	if (instance_id < 0) {
+		return false;
+	}
+	float count_f = sun_ubo.transparency.x;
+	if (isnan(count_f) || isinf(count_f) || count_f <= 0.0) {
+		return false;
+	}
+	int buffer_len = instance_transmission.entries.length();
+	if (buffer_len <= 0) {
+		return false;
+	}
+	int active_count = (count_f >= float(buffer_len))
+		? buffer_len
+		: min(int(floor(count_f + 0.5)), buffer_len);
+	if (active_count <= 0 || instance_id >= active_count) {
+		return false;
+	}
+	vec4 entry = instance_transmission.entries[instance_id];
+	if (any(isnan(entry)) || any(isinf(entry)) || entry.w <= 0.5) {
+		return false;
+	}
+	trans_rgb = clamp(entry.rgb, vec3(0.0), vec3(1.0));
+	return true;
+}
+
+// Returns scalar ray visibility in [0, 1]. Uses the opaque fast path when the
+// scene has no transmissive instances; otherwise attenuates through up to
+// max_hits distinct transmissive surfaces while letting any opaque hit fully block.
+float trace_visibility_ray(vec3 origin, float t_min, vec3 dir, float t_max, bool has_transmissive, int max_hits) {
+	if (!has_transmissive) {
+		rayQueryEXT ray;
+		rayQueryInitializeEXT(ray, scene_tlas, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0x03u, origin, t_min, dir, t_max);
+		while (rayQueryProceedEXT(ray)) {}
+		return (rayQueryGetIntersectionTypeEXT(ray, true) == gl_RayQueryCommittedIntersectionNoneEXT) ? 1.0 : 0.0;
+	}
+	rayQueryEXT ray;
+	rayQueryInitializeEXT(ray, scene_tlas, gl_RayFlagsTerminateOnFirstHitEXT, 0x03u, origin, t_min, dir, t_max);
+	int seen_ids[MAX_TRANSMISSIVE_HITS];
+	int hit_count = 0;
+	int steps = 0;
+	vec3 throughput = vec3(1.0);
+	while (rayQueryProceedEXT(ray)) {
+		if (rayQueryGetIntersectionTypeEXT(ray, false) != gl_RayQueryCandidateIntersectionTriangleEXT) {
+			continue;
+		}
+		int inst_id = rayQueryGetIntersectionInstanceIdEXT(ray, false);
+		vec3 trans_rgb;
+		if (!instance_transmission_of(inst_id, trans_rgb)) {
+			rayQueryConfirmIntersectionEXT(ray);
+			continue;
+		}
+		bool already_seen = false;
+		for (int k = 0; k < hit_count; ++k) {
+			if (seen_ids[k] == inst_id) {
+				already_seen = true;
+				break;
+			}
+		}
+		if (!already_seen) {
+			if (hit_count < max_hits) {
+				seen_ids[hit_count] = inst_id;
+				hit_count++;
+				throughput *= trans_rgb;
+				if (max(throughput.r, max(throughput.g, throughput.b)) < 0.01) {
+					rayQueryConfirmIntersectionEXT(ray);
+					break;
+				}
+			} else {
+				rayQueryConfirmIntersectionEXT(ray);
+				break;
+			}
+		}
+		steps++;
+		if (steps >= MAX_CANDIDATE_STEPS) {
+			rayQueryTerminateEXT(ray);
+			break;
+		}
+	}
+	if (rayQueryGetIntersectionTypeEXT(ray, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+		return 0.0;
+	}
+	return clamp(dot(throughput, LUMA_WEIGHTS), 0.0, 1.0);
+}
 
 uvec2 pcg2d(uvec2 v) {
 	v = v * 1664525u + 1013904223u;
@@ -138,7 +232,8 @@ void main() {
 	vec3 world_normal = normalize(cam_basis * view_normal);
 
 	uint frame_seed = uint(max(round(sun_ubo.settings.w), 0.0));
-	const uint ray_flags = gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT;
+	bool has_transmissive = sun_ubo.transparency.x > 0.5;
+	int max_trans_hits = clamp(int(round(sun_ubo.transparency.y)), 1, MAX_TRANSMISSIVE_HITS);
 
 	float ao = 1.0;
 	if (do_ao) {
@@ -161,13 +256,8 @@ void main() {
 			vec3 local_dir = vec3(r * cos(phi), r * sin(phi), sqrt(max(0.0, 1.0 - u1)));
 			vec3 ray_dir = normalize(tangent * local_dir.x + bitangent * local_dir.y + world_normal * local_dir.z);
 
-			rayQueryEXT ray;
-			rayQueryInitializeEXT(ray, scene_tlas, ray_flags, 0xFFu, ray_origin, t_min, ray_dir, radius);
-			while (rayQueryProceedEXT(ray)) {}
-
-			if (rayQueryGetIntersectionTypeEXT(ray, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
-				occluded += 1.0;
-			}
+			float vis = trace_visibility_ray(ray_origin, t_min, ray_dir, radius, has_transmissive, max_trans_hits);
+			occluded += 1.0 - vis;
 		}
 
 		ao = clamp(1.0 - (occluded * inv_samples) * strength, 0.0, 1.0);
@@ -212,13 +302,8 @@ void main() {
 						}
 					}
 
-					rayQueryEXT ray;
-					rayQueryInitializeEXT(ray, scene_tlas, ray_flags, 0xFFu, sun_origin, sun_t_min, ray_dir, sun_max_dist);
-					while (rayQueryProceedEXT(ray)) {}
-
-					if (rayQueryGetIntersectionTypeEXT(ray, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
-						sun_occluded += 1.0;
-					}
+					float vis = trace_visibility_ray(sun_origin, sun_t_min, ray_dir, sun_max_dist, has_transmissive, max_trans_hits);
+					sun_occluded += 1.0 - vis;
 				}
 
 				sun_vis = clamp(1.0 - (sun_occluded * inv_sun_samples) * sun_strength * grazing, 0.0, 1.0);
@@ -237,15 +322,75 @@ void main() {
 			float u = (float(i) + jitter.x) / float(count);
 			float phi = TWO_PI * fract(jitter.y + float(i) * GOLDEN_RATIO_CONJUGATE);
 			vec3 dir = sqrt(u) * (cos(phi)*t + sin(phi)*b) + sqrt(1.0-u)*world_normal;
+			vec3 throughput = vec3(1.0);
 			rayQueryEXT bounce;
-			rayQueryInitializeEXT(bounce, scene_tlas, gl_RayFlagsOpaqueEXT, 0xffu,
-				world_pos + offset, t_min, dir, sun_ubo.gi.y);
-			while (rayQueryProceedEXT(bounce)) {}
+			if (!has_transmissive) {
+				rayQueryInitializeEXT(bounce, scene_tlas, gl_RayFlagsOpaqueEXT, 0x03u,
+					world_pos + offset, t_min, dir, sun_ubo.gi.y);
+				while (rayQueryProceedEXT(bounce)) {}
+			} else {
+				rayQueryInitializeEXT(bounce, scene_tlas, gl_RayFlagsNoneEXT, 0x03u,
+					world_pos + offset, t_min, dir, sun_ubo.gi.y);
+				float hit_t[MAX_TRANSMISSIVE_HITS];
+				int hit_id[MAX_TRANSMISSIVE_HITS];
+				vec3 hit_trans[MAX_TRANSMISSIVE_HITS];
+				int hit_count = 0;
+				int steps = 0;
+				while (rayQueryProceedEXT(bounce)) {
+					if (rayQueryGetIntersectionTypeEXT(bounce, false) != gl_RayQueryCandidateIntersectionTriangleEXT) {
+						continue;
+					}
+					int inst_id = rayQueryGetIntersectionInstanceIdEXT(bounce, false);
+					vec3 trans_rgb;
+					if (!instance_transmission_of(inst_id, trans_rgb)) {
+						rayQueryConfirmIntersectionEXT(bounce);
+						continue;
+					}
+					float cand_t = rayQueryGetIntersectionTEXT(bounce, false);
+					int existing = -1;
+					for (int k = 0; k < hit_count; ++k) {
+						if (hit_id[k] == inst_id) {
+							existing = k;
+							break;
+						}
+					}
+					if (existing >= 0) {
+						hit_t[existing] = min(hit_t[existing], cand_t);
+					} else if (hit_count < max_trans_hits) {
+						hit_t[hit_count] = cand_t;
+						hit_id[hit_count] = inst_id;
+						hit_trans[hit_count] = trans_rgb;
+						hit_count++;
+					} else {
+						int far_idx = 0;
+						for (int k = 1; k < hit_count; ++k) {
+							if (hit_t[k] > hit_t[far_idx]) far_idx = k;
+						}
+						if (cand_t < hit_t[far_idx]) {
+							hit_t[far_idx] = cand_t;
+							hit_id[far_idx] = inst_id;
+							hit_trans[far_idx] = trans_rgb;
+						}
+					}
+					steps++;
+					if (steps >= MAX_CANDIDATE_STEPS) {
+						rayQueryTerminateEXT(bounce);
+						break;
+					}
+				}
+				if (rayQueryGetIntersectionTypeEXT(bounce, true) == gl_RayQueryCommittedIntersectionNoneEXT) continue;
+				float opaque_dist = rayQueryGetIntersectionTEXT(bounce, true);
+				for (int k = 0; k < hit_count; ++k) {
+					if (hit_t[k] < opaque_dist) {
+						throughput *= hit_trans[k];
+					}
+				}
+			}
 			if (rayQueryGetIntersectionTypeEXT(bounce, true) == gl_RayQueryCommittedIntersectionNoneEXT) continue;
 			float dist = rayQueryGetIntersectionTEXT(bounce, true);
 			vec3 view_dir = transpose(cam_basis) * dir;
 			vec3 hit = view_pos + transpose(cam_basis) * offset + view_dir * dist;
-			indirect += radiance_at(hit, view_dir, size) * (1.0 - smoothstep(0.8, 1.0, dist / sun_ubo.gi.y));
+			indirect += throughput * radiance_at(hit, view_dir, size) * (1.0 - smoothstep(0.8, 1.0, dist / sun_ubo.gi.y));
 		}
 		// Cosine-weighted sampling cancels the Lambertian cosine / pi.
 		indirect *= sun_ubo.gi.x / float(count);

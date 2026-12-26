@@ -29,12 +29,29 @@ extends Node
 ## One mirror ray per smooth pixel.
 @export_range(0.0, 1.0) var reflection_strength := 0.0
 @export_range(0.1, 100.0) var reflection_distance := 24.0
-@export_range(0.01, 1.0) var reflection_max_roughness := 0.45
+@export_range(0.01, 1.0) var reflection_max_roughness := 0.55
 ## Use approximate material color for hits outside the camera or hidden by geometry.
 ## For textured meshes, set rt_reflection_color metadata to a linear HDR Color.
 @export var offscreen_reflections := true
 ## Fraction of linear albedo reflected by shaded off-screen surfaces. Set to zero in darkness.
 @export_range(0.0, 1.0) var offscreen_ambient := 0.18
+## Optional host-supplied linear lighting for per-hit shaded reflected characters.
+## When alpha == 0, derived automatically from `sun` and `offscreen_ambient`.
+var reflection_sun_direction := Vector3.ZERO
+var reflection_sun_color := Color(0.0, 0.0, 0.0, 0.0)
+var reflection_sky_ambient := Color(0.0, 0.0, 0.0, 0.0)
+var reflection_ground_ambient := Color(0.0, 0.0, 0.0, 0.0)
+## Specular sky IBL multiplier for metallic reflected hits (0 = default 1.0).
+var reflection_spec_ibl_scale := 0.0
+## Packed local point lights for reflected hit shading: up to 4 lights, 8 floats each
+## (pos.x, pos.y, pos.z, range, linear_r, linear_g, linear_b, attenuation).
+var reflection_point_lights := PackedFloat32Array()
+@export_group("Transparency")
+## Trace transmissive glass and water surfaces with bounded attenuation and tinting.
+## Opaque-only scenes stay on the hardware opaque fast path automatically.
+@export var transparent_rays := true
+## Maximum distinct transmissive surfaces traversed per ray before treating further layers as opaque.
+@export_range(1, 4) var max_transmissive_hits := 4
 @export_group("Denoising")
 @export var temporal := true
 @export_range(0.0, 0.95) var history_weight := 0.85
@@ -139,7 +156,65 @@ func _process(_delta: float) -> void:
 		var gi := Vector4(clampf(gi_strength, 0, 4), maxf(gi_distance, 0.1), clampi(gi_samples, 1, 16), 2 if half_resolution else 1)
 		var reflections := Vector4(clampf(reflection_strength, 0, 1), maxf(0.1, reflection_distance),
 			clampf(reflection_max_roughness, 0.01, 1.0), 0)
-		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params, light, settings, gi, reflections, weight, Engine.get_process_frames()))
+		var transparency := Vector4(1.0 if transparent_rays else 0.0, clampi(max_transmissive_hits, 1, 4), 0.0, 0.0)
+		var refl_lighting := _pack_reflection_lighting()
+		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params, light, settings, gi, reflections, weight, Engine.get_process_frames(), transparency, refl_lighting))
+
+func _pack_reflection_lighting() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	out.resize(48)
+	var sdir := reflection_sun_direction
+	var scol := reflection_sun_color
+	var sun_on := scol.a > 0.5
+	if not sun_on and is_instance_valid(sun) and sun.is_inside_tree() and sun.is_visible_in_tree() and sun.light_energy > 0.001 and not sun.light_negative:
+		sdir = sun.global_basis.z.normalized()
+		var lc := sun.light_color.srgb_to_linear()
+		scol = Color(lc.r * sun.light_energy, lc.g * sun.light_energy, lc.b * sun.light_energy, 1.0)
+		sun_on = true
+	if sun_on and sdir.length_squared() > 1e-6:
+		sdir = sdir.normalized()
+		out[0] = sdir.x
+		out[1] = sdir.y
+		out[2] = sdir.z
+		out[3] = 1.0
+		out[4] = maxf(scol.r, 0.0)
+		out[5] = maxf(scol.g, 0.0)
+		out[6] = maxf(scol.b, 0.0)
+	var sky_a := reflection_sky_ambient
+	var gnd_a := reflection_ground_ambient
+	var ibl_on := false
+	if sky_a.a > 0.5:
+		ibl_on = sky_a.r > 0.0001 or sky_a.g > 0.0001 or sky_a.b > 0.0001
+	else:
+		var amb := clampf(offscreen_ambient, 0.0, 1.0)
+		sky_a = Color(amb, amb, amb, 1.0)
+		gnd_a = Color(amb * 0.65, amb * 0.65, amb * 0.65, 1.0)
+		ibl_on = amb > 0.0001
+	if gnd_a.a <= 0.5:
+		gnd_a = Color(sky_a.r * 0.55, sky_a.g * 0.55, sky_a.b * 0.55, 1.0)
+	out[8] = maxf(sky_a.r, 0.0)
+	out[9] = maxf(sky_a.g, 0.0)
+	out[10] = maxf(sky_a.b, 0.0)
+	out[11] = 1.0 if ibl_on else 0.0
+	out[12] = maxf(gnd_a.r, 0.0)
+	out[13] = maxf(gnd_a.g, 0.0)
+	out[14] = maxf(gnd_a.b, 0.0)
+	out[15] = clampf(reflection_spec_ibl_scale, 0.0, 3.0) if ibl_on else 0.0
+	var pt_count := mini(reflection_point_lights.size() >> 3, 4)
+	out[7] = float(pt_count)
+	for i in pt_count:
+		var src := i * 8
+		var pos_dst := 16 + i * 4
+		var col_dst := 32 + i * 4
+		out[pos_dst + 0] = reflection_point_lights[src + 0]
+		out[pos_dst + 1] = reflection_point_lights[src + 1]
+		out[pos_dst + 2] = reflection_point_lights[src + 2]
+		out[pos_dst + 3] = reflection_point_lights[src + 3]
+		out[col_dst + 0] = reflection_point_lights[src + 4]
+		out[col_dst + 1] = reflection_point_lights[src + 5]
+		out[col_dst + 2] = reflection_point_lights[src + 6]
+		out[col_dst + 3] = reflection_point_lights[src + 7]
+	return out
 
 # Bind the resource itself so a queued render-thread call keeps it alive.
 static func _release_effect(effect: Effect) -> void:

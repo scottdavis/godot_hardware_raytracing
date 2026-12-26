@@ -16,6 +16,22 @@ var _reflections := Vector4.ZERO
 var _material_buffer := RID()
 var _material_capacity := 0
 var _uploaded_materials := PackedFloat32Array()
+var _transmission_buffer := RID()
+var _transmission_capacity := 0
+var _uploaded_transmissions := PackedFloat32Array()
+var _surface_buffer := RID()
+var _surface_capacity := 0
+var _uploaded_surfaces := PackedFloat32Array()
+var _hit_instances_buffer := RID()
+var _hit_instances_capacity := 0
+var _hit_indices_buffer := RID()
+var _hit_indices_capacity := 0
+var _hit_vertices_buffer := RID()
+var _hit_vertices_capacity := 0
+var _uploaded_hit_topo := 0
+var _uploaded_hit_verts := 0
+var _refl_lighting := PackedFloat32Array()
+var _transparency := Vector4(1.0, 4.0, 0.0, 0.0)
 var _reflection_failed := false
 var _reflection_shaders: Array[RID] = []
 var _reflection_pipelines: Array[RID] = []
@@ -50,14 +66,18 @@ func _init() -> void:
 	access_resolved_color = true
 	access_resolved_depth = true
 
-func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, gi: Vector4, reflections: Vector4, weight: float, stamp: int) -> void:
+func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, gi: Vector4, reflections: Vector4, weight: float, stamp: int, transparency: Vector4 = Vector4(1.0, 4.0, 0.0, 0.0), refl_lighting: PackedFloat32Array = PackedFloat32Array()) -> void:
 	_stamp = stamp
 	if (_params.y > 0) != (params.y > 0) or (_sun.w > 0) != (light.w > 0) or (_weight > 0) != (weight > 0):
 		_valid = false
 	if (_gi.x > 0) != (gi.x > 0) or _gi.w != gi.w:
 		_valid = false
+	if (_transparency.x > 0) != (transparency.x > 0) or _transparency.y != transparency.y:
+		_valid = false
 	_gi = gi
 	_reflections = reflections
+	_transparency = transparency
+	_refl_lighting = refl_lighting
 	_sun = light
 	_settings = settings
 	_weight = weight
@@ -73,6 +93,9 @@ func invalidate() -> void:
 	var rd := RenderingServer.get_rendering_device()
 	_free_history(rd)
 	_free_materials(rd)
+	_free_transmissions(rd)
+	_free_surfaces(rd)
+	_free_hit_buffers(rd)
 
 func _free_history(rd: RenderingDevice) -> void:
 	_valid = false
@@ -106,6 +129,9 @@ func release() -> void:
 	if rd:
 		_free_history(rd)
 		_free_materials(rd)
+		_free_transmissions(rd)
+		_free_surfaces(rd)
+		_free_hit_buffers(rd)
 		for rid: RID in _reflection_pipelines + _reflection_shaders:
 			rd.free_rid(rid)
 		_reflection_pipelines.clear()
@@ -146,7 +172,7 @@ func _prepare(rd: RenderingDevice) -> bool:
 	if not _resolve_pipeline.is_valid():
 		return false
 	_sampler = rd.sampler_create(RDSamplerState.new())
-	_light_buffer = rd.uniform_buffer_create(128)
+	_light_buffer = rd.uniform_buffer_create(336)
 	return _pipeline.is_valid() and _sampler.is_valid() and _light_buffer.is_valid()
 
 func _uniform(binding: int, kind: RenderingDevice.UniformType, rid: RID) -> RDUniform:
@@ -164,6 +190,148 @@ func _free_materials(rd: RenderingDevice) -> void:
 	_material_buffer = RID()
 	_material_capacity = 0
 	_uploaded_materials = PackedFloat32Array()
+
+func _free_transmissions(rd: RenderingDevice) -> void:
+	if _transmission_buffer.is_valid():
+		rd.free_rid(_transmission_buffer)
+	_transmission_buffer = RID()
+	_transmission_capacity = 0
+	_uploaded_transmissions = PackedFloat32Array()
+
+func _free_surfaces(rd: RenderingDevice) -> void:
+	if _surface_buffer.is_valid():
+		rd.free_rid(_surface_buffer)
+	_surface_buffer = RID()
+	_surface_capacity = 0
+	_uploaded_surfaces = PackedFloat32Array()
+
+func _free_hit_buffers(rd: RenderingDevice) -> void:
+	if _hit_instances_buffer.is_valid():
+		rd.free_rid(_hit_instances_buffer)
+	if _hit_indices_buffer.is_valid():
+		rd.free_rid(_hit_indices_buffer)
+	if _hit_vertices_buffer.is_valid():
+		rd.free_rid(_hit_vertices_buffer)
+	_hit_instances_buffer = RID()
+	_hit_instances_capacity = 0
+	_hit_indices_buffer = RID()
+	_hit_indices_capacity = 0
+	_hit_vertices_buffer = RID()
+	_hit_vertices_capacity = 0
+	_uploaded_hit_topo = 0
+	_uploaded_hit_verts = 0
+
+func _sync_hit_buffers(rd: RenderingDevice) -> int:
+	var has_hit := _frame.has_method(&"has_hit_attributes") and bool(_frame.call(&"has_hit_attributes"))
+	if not has_hit:
+		if not _hit_instances_buffer.is_valid():
+			_hit_instances_capacity = 16
+			_hit_instances_buffer = rd.storage_buffer_create(16)
+		if not _hit_indices_buffer.is_valid():
+			_hit_indices_capacity = 16
+			_hit_indices_buffer = rd.storage_buffer_create(16)
+		if not _hit_vertices_buffer.is_valid():
+			_hit_vertices_capacity = 16
+			_hit_vertices_buffer = rd.storage_buffer_create(16)
+		_uploaded_hit_topo = 0
+		_uploaded_hit_verts = 0
+		return 0
+
+	var topo_ver: int = int(_frame.call(&"hit_topology_version"))
+	var verts_ver: int = int(_frame.call(&"hit_vertices_version"))
+	var inst_bytes: PackedByteArray = _frame.call(&"hit_instances")
+	var inst_count := inst_bytes.size() >> 4
+	if inst_count <= 0:
+		return 0
+
+	if not _hit_instances_buffer.is_valid() or inst_bytes.size() > _hit_instances_capacity:
+		if _hit_instances_buffer.is_valid():
+			rd.free_rid(_hit_instances_buffer)
+		_hit_instances_capacity = nearest_po2(maxi(16, inst_bytes.size()))
+		_hit_instances_buffer = rd.storage_buffer_create(_hit_instances_capacity)
+		_uploaded_hit_topo = 0
+		if not _hit_instances_buffer.is_valid():
+			return 0
+
+	if topo_ver != _uploaded_hit_topo or not _hit_indices_buffer.is_valid():
+		var idx_bytes: PackedByteArray = _frame.call(&"hit_indices")
+		if idx_bytes.is_empty():
+			return 0
+		if not _hit_indices_buffer.is_valid() or idx_bytes.size() > _hit_indices_capacity:
+			if _hit_indices_buffer.is_valid():
+				rd.free_rid(_hit_indices_buffer)
+			_hit_indices_capacity = nearest_po2(maxi(16, idx_bytes.size()))
+			_hit_indices_buffer = rd.storage_buffer_create(_hit_indices_capacity)
+			if not _hit_indices_buffer.is_valid():
+				return 0
+		if rd.buffer_update(_hit_instances_buffer, 0, inst_bytes.size(), inst_bytes) != OK:
+			_uploaded_hit_topo = 0
+			return 0
+		if rd.buffer_update(_hit_indices_buffer, 0, idx_bytes.size(), idx_bytes) != OK:
+			_uploaded_hit_topo = 0
+			return 0
+		_uploaded_hit_topo = topo_ver
+
+	if verts_ver != _uploaded_hit_verts or not _hit_vertices_buffer.is_valid():
+		var vert_bytes: PackedByteArray = _frame.call(&"hit_vertices")
+		if vert_bytes.is_empty():
+			return 0
+		if not _hit_vertices_buffer.is_valid() or vert_bytes.size() > _hit_vertices_capacity:
+			if _hit_vertices_buffer.is_valid():
+				rd.free_rid(_hit_vertices_buffer)
+			_hit_vertices_capacity = nearest_po2(maxi(16, vert_bytes.size()))
+			_hit_vertices_buffer = rd.storage_buffer_create(_hit_vertices_capacity)
+			if not _hit_vertices_buffer.is_valid():
+				return 0
+		if rd.buffer_update(_hit_vertices_buffer, 0, vert_bytes.size(), vert_bytes) != OK:
+			_uploaded_hit_verts = 0
+			return 0
+		_uploaded_hit_verts = verts_ver
+
+	return inst_count
+
+# Always maintain a valid storage buffer descriptor for the reflection shader.
+# Returns 0 when the scene has no metallic instances, keeping the dielectric fast path.
+func _sync_surfaces(rd: RenderingDevice) -> int:
+	var data := PackedFloat32Array()
+	if _frame.has_method(&"has_metallic") and _frame.call(&"has_metallic") and _frame.has_method(&"surface_materials"):
+		data = _frame.call(&"surface_materials")
+	var count := data.size() >> 2
+	if not _surface_buffer.is_valid() or count > _surface_capacity:
+		_free_surfaces(rd)
+		_surface_capacity = nearest_po2(maxi(1, count))
+		_surface_buffer = rd.storage_buffer_create(16 * _surface_capacity)
+		if not _surface_buffer.is_valid():
+			push_warning("Could not allocate surface materials. Falling back to dielectric reflections.")
+			return 0
+	if count > 0 and data != _uploaded_surfaces:
+		if rd.buffer_update(_surface_buffer, 0, count * 16, data.to_byte_array()) != OK:
+			_uploaded_surfaces = PackedFloat32Array()
+			return 0
+		_uploaded_surfaces = data
+	return count
+
+# Always maintain a valid storage buffer descriptor for the compute shaders.
+# Returns 0 when transparency is disabled or the scene is opaque-only, letting
+# shaders stay on the hardware opaque fast path with no upload cost.
+func _sync_transmissions(rd: RenderingDevice) -> int:
+	var data := PackedFloat32Array()
+	if _transparency.x > 0.5 and _frame.has_method(&"has_transmissive") and _frame.call(&"has_transmissive") and _frame.has_method(&"transmission_materials"):
+		data = _frame.call(&"transmission_materials")
+	var count := data.size() >> 2
+	if not _transmission_buffer.is_valid() or count > _transmission_capacity:
+		_free_transmissions(rd)
+		_transmission_capacity = nearest_po2(maxi(1, count))
+		_transmission_buffer = rd.storage_buffer_create(16 * _transmission_capacity)
+		if not _transmission_buffer.is_valid():
+			push_warning("Could not allocate transmission materials. Falling back to opaque rays.")
+			return 0
+	if count > 0 and data != _uploaded_transmissions:
+		if rd.buffer_update(_transmission_buffer, 0, count * 16, data.to_byte_array()) != OK:
+			_uploaded_transmissions = PackedFloat32Array()
+			return 0
+		_uploaded_transmissions = data
+	return count
 
 # The shader indexes by TLAS instance order. The count excludes capacity padding.
 # A zero count still requires a valid descriptor for visible-only reflections.
@@ -285,13 +453,33 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 	var projection := scene_data.get_cam_projection()
 	var trace_settings := Vector4(_gi.x, _gi.y, _gi.z, 2 if half_res else 1)
 	var reflection_settings := _reflections
+	var surface_count := 0
+	var hit_inst_count := 0
 	if _reflections.x > 0 and not _reflection_failed:
 		reflection_settings.w = _sync_materials(rd)
-	elif _material_buffer.is_valid():
-		_free_materials(rd)
-	for v: Vector4 in [trace_settings, projection.x, projection.y, projection.z, projection.w, reflection_settings]:
+		surface_count = _sync_surfaces(rd)
+		hit_inst_count = _sync_hit_buffers(rd)
+	else:
+		if _material_buffer.is_valid():
+			_free_materials(rd)
+		if _surface_buffer.is_valid():
+			_free_surfaces(rd)
+		if _hit_instances_buffer.is_valid() or _hit_indices_buffer.is_valid() or _hit_vertices_buffer.is_valid():
+			_free_hit_buffers(rd)
+	var trans_count := _sync_transmissions(rd)
+	if not _transmission_buffer.is_valid():
+		return
+	var transparency_settings := Vector4(trans_count, clampf(_transparency.y, 1.0, 4.0), surface_count, hit_inst_count)
+	for v: Vector4 in [trace_settings, projection.x, projection.y, projection.z, projection.w, reflection_settings, transparency_settings]:
 		lighting.append_array(PackedFloat32Array([v.x, v.y, v.z, v.w]))
-	if rd.buffer_update(_light_buffer, 0, 128, lighting.to_byte_array()) != OK:
+	# Append 48 floats (192 bytes) of reflection hit-shading lighting parameters (336 bytes total).
+	if _refl_lighting.size() == 48:
+		lighting.append_array(_refl_lighting)
+	else:
+		var zeros := PackedFloat32Array()
+		zeros.resize(48)
+		lighting.append_array(zeros)
+	if rd.buffer_update(_light_buffer, 0, 336, lighting.to_byte_array()) != OK:
 		return
 	var uniforms: Array[RDUniform] = [
 		_uniform(0, RenderingDevice.UNIFORM_TYPE_ACCELERATION_STRUCTURE, tlas),
@@ -301,11 +489,18 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		_uniform(4, RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER, _light_buffer),
 		_uniform(5, RenderingDevice.UNIFORM_TYPE_IMAGE, color),
 	]
+	var trace_uniforms := uniforms.duplicate()
+	trace_uniforms.append(_uniform(6, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, _transmission_buffer))
 	var reflection_inputs: Array[RDUniform] = []
-	if _material_buffer.is_valid():
+	if _material_buffer.is_valid() and _surface_buffer.is_valid() and _hit_instances_buffer.is_valid() and _hit_indices_buffer.is_valid() and _hit_vertices_buffer.is_valid():
 		# Reuse the full-size lighting scratch texture once the resolve is done.
 		reflection_inputs = uniforms.duplicate()
 		reflection_inputs.append(_uniform(6, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, _material_buffer))
+		reflection_inputs.append(_uniform(7, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, _transmission_buffer))
+		reflection_inputs.append(_uniform(8, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, _surface_buffer))
+		reflection_inputs.append(_uniform(9, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, _hit_instances_buffer))
+		reflection_inputs.append(_uniform(10, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, _hit_indices_buffer))
+		reflection_inputs.append(_uniform(11, RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, _hit_vertices_buffer))
 		if half_res:
 			var scratch := _scratch_texture(rd, buffers, full, false)
 			if scratch.is_valid():
@@ -326,7 +521,7 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		if not reflection_inputs.is_empty():
 			_reflect(rd, full, reflection_inputs, values)
 		return
-	var bindings := UniformSetCacheRD.get_cache(_shader, 0, uniforms)
+	var bindings := UniformSetCacheRD.get_cache(_shader, 0, trace_uniforms)
 	if not bindings.is_valid() or not rd.uniform_set_is_valid(bindings):
 		return
 	uniforms[0] = _uniform(0, RenderingDevice.UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, visibility)

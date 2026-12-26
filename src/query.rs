@@ -17,12 +17,16 @@ struct BlasEntry {
     vertex_buffer: Rid,
     faces: PackedVector3Array,
     version: u64,
+    dynamic: bool,
+    vertex_count: u32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 struct InstanceKey {
     blas_version: u64,
     transform: Transform3D,
+    transmissive: bool,
+    reflection_only: bool,
 }
 
 struct GpuState {
@@ -30,7 +34,7 @@ struct GpuState {
     owns_device: bool,
     shader: Rid,
     pipeline: Rid,
-    blases: HashMap<i64, BlasEntry>,
+    blases: HashMap<crate::BlasKey, BlasEntry>,
     next_blas_version: u64,
     tlas: Option<Rid>,
     tlas_capacity: u32,
@@ -130,8 +134,8 @@ impl GpuState {
         }
     }
 
-    fn evict_stale_blases(&mut self, active_ids: &HashSet<i64>) {
-        let stale: Vec<i64> = self
+    fn evict_stale_blases(&mut self, active_ids: &HashSet<crate::BlasKey>) {
+        let stale: Vec<crate::BlasKey> = self
             .blases
             .keys()
             .copied()
@@ -182,7 +186,11 @@ impl Drop for GpuState {
     }
 }
 
-fn build_blas(rd: &mut RenderingDevice, faces: &PackedVector3Array) -> Result<(Rid, Rid), String> {
+fn build_blas(
+    rd: &mut RenderingDevice,
+    faces: &PackedVector3Array,
+    dynamic: bool,
+) -> Result<(Rid, Rid), String> {
     let bytes = faces.to_byte_array();
     let expected_bytes = faces
         .len()
@@ -207,8 +215,13 @@ fn build_blas(rd: &mut RenderingDevice, faces: &PackedVector3Array) -> Result<(R
     geometry.set_vertex_stride(12);
     geometry.set_vertex_count(faces.len() as u32);
     geometry.set_vertex_format(DataFormat::R32G32B32_SFLOAT);
-    geometry.set_flags(AccelerationStructureGeometryFlagBits::OPAQUE_BIT);
-    let flags = AccelerationStructureFlagBits::PREFER_FAST_TRACE_BIT;
+    geometry.set_flags(AccelerationStructureGeometryFlagBits::NO_DUPLICATE_ANY_HIT_INVOCATION_BIT);
+    let flags = if dynamic {
+        AccelerationStructureFlagBits::PREFER_FAST_BUILD_BIT
+            | AccelerationStructureFlagBits::ALLOW_UPDATE_BIT
+    } else {
+        AccelerationStructureFlagBits::PREFER_FAST_TRACE_BIT
+    };
     let blas = rd.blas_create(&array![&geometry], flags);
     if !blas.is_valid() {
         rd.free_rid(vertex_buffer);
@@ -220,6 +233,31 @@ fn build_blas(rd: &mut RenderingDevice, faces: &PackedVector3Array) -> Result<(R
         return Err("BLAS build failed".into());
     }
     Ok((blas, vertex_buffer))
+}
+
+fn update_blas_in_place(
+    rd: &mut RenderingDevice,
+    entry: &mut BlasEntry,
+    faces: &PackedVector3Array,
+) -> Result<(), String> {
+    let bytes = faces.to_byte_array();
+    let expected_bytes = faces
+        .len()
+        .checked_mul(12)
+        .ok_or("Vertex buffer size overflow")?;
+    if bytes.len() != expected_bytes || bytes.len() > u32::MAX as usize {
+        return Err("Invalid dynamic triangle buffer".into());
+    }
+    if rd.buffer_update(entry.vertex_buffer, 0, bytes.len() as u32, &bytes)
+        != godot::global::Error::OK
+    {
+        return Err("Dynamic vertex buffer update failed".into());
+    }
+    if rd.blas_build(entry.blas) != godot::global::Error::OK {
+        return Err("Dynamic BLAS rebuild failed".into());
+    }
+    entry.faces = faces.clone();
+    Ok(())
 }
 
 #[derive(Default)]
@@ -235,7 +273,7 @@ impl Cache {
 
     pub fn trace(
         &mut self,
-        meshes: Vec<(i64, Transform3D, PackedVector3Array)>,
+        meshes: Vec<crate::Instance>,
         origin: Vector3,
         span: f32,
         size: u32,
@@ -250,10 +288,10 @@ impl Cache {
         }
         // Snapshot::read filters non-finite triangles before sharing its packed array.
         let active = meshes;
-        for (_, _, faces) in &active {
-            if faces.is_empty()
-                || !faces.len().is_multiple_of(3)
-                || faces.len() > (u32::MAX / 12) as usize
+        for inst in &active {
+            if inst.faces.is_empty()
+                || !inst.faces.len().is_multiple_of(3)
+                || inst.faces.len() > (u32::MAX / 12) as usize
             {
                 return Err("Invalid triangle buffer".into());
             }
@@ -366,48 +404,81 @@ impl Cache {
         let gpu = self.gpu.as_mut().expect("GPU initialized");
         let mut active_ids = HashSet::with_capacity(active.len());
         let mut retired_blases: Vec<(Rid, Rid)> = Vec::new();
-        let mut scene_instances: Vec<(Rid, Transform3D)> = Vec::with_capacity(active.len());
+        let mut scene_instances: Vec<(Rid, Transform3D, bool, bool)> =
+            Vec::with_capacity(active.len());
         let mut current_scene: Vec<InstanceKey> = Vec::with_capacity(active.len());
 
-        for (id, transform, faces) in active {
-            if active_ids.insert(*id) {
-                let needs_build = gpu.blases.get(id).is_none_or(|entry| {
+        for inst in active {
+            let id = inst.blas_key;
+            if active_ids.insert(id) {
+                let needs_build = gpu.blases.get(&id).is_none_or(|entry| {
                     // Packed arrays share storage until modified. Compare contents only
-                    // when a new snapshot arrives, e.g. after Resource.changed.
+                    // when a new snapshot arrives, e.g. after Resource.changed or pose change.
                     let cached = entry.faces.as_slice();
-                    let incoming = faces.as_slice();
-                    !std::ptr::eq(cached, incoming) && cached != incoming
+                    let incoming = inst.faces.as_slice();
+                    entry.dynamic != inst.dynamic
+                        || (!std::ptr::eq(cached, incoming) && cached != incoming)
                 });
                 if needs_build {
-                    let (blas, vertex_buffer) = match build_blas(gpu.rd_mut(), faces) {
-                        Ok(built) => built,
-                        Err(err) => {
-                            if !retired_blases.is_empty() {
-                                gpu.free_tlas();
-                                gpu.free_retired_blases(&mut retired_blases);
+                    let vertex_count = u32::try_from(inst.faces.len())
+                        .map_err(|_| "Too many vertices".to_string())?;
+                    let can_update_in_place = inst.dynamic
+                        && gpu.blases.get(&id).is_some_and(|entry| {
+                            entry.dynamic && entry.vertex_count == vertex_count
+                        });
+                    let mut updated_in_place = false;
+                    if can_update_in_place {
+                        let rd = gpu.rd.as_mut().expect("RenderingDevice missing");
+                        if let Some(entry) = gpu.blases.get_mut(&id) {
+                            if update_blas_in_place(rd, entry, &inst.faces).is_ok() {
+                                let version = gpu.next_blas_version;
+                                gpu.next_blas_version = gpu.next_blas_version.wrapping_add(1);
+                                entry.version = version;
+                                updated_in_place = true;
                             }
-                            return Err(err);
                         }
-                    };
-                    let version = gpu.next_blas_version;
-                    gpu.next_blas_version = gpu.next_blas_version.wrapping_add(1);
-                    let entry = BlasEntry {
-                        blas,
-                        vertex_buffer,
-                        faces: faces.clone(),
-                        version,
-                    };
-                    if let Some(old) = gpu.blases.insert(*id, entry) {
-                        retired_blases.push((old.blas, old.vertex_buffer));
                     }
-                    self.stats[1] += 1;
+                    if !updated_in_place {
+                        let (blas, vertex_buffer) =
+                            match build_blas(gpu.rd_mut(), &inst.faces, inst.dynamic) {
+                                Ok(built) => built,
+                                Err(err) => {
+                                    if !retired_blases.is_empty() {
+                                        gpu.free_tlas();
+                                        gpu.free_retired_blases(&mut retired_blases);
+                                    }
+                                    return Err(err);
+                                }
+                            };
+                        let version = gpu.next_blas_version;
+                        gpu.next_blas_version = gpu.next_blas_version.wrapping_add(1);
+                        let entry = BlasEntry {
+                            blas,
+                            vertex_buffer,
+                            faces: inst.faces.clone(),
+                            version,
+                            dynamic: inst.dynamic,
+                            vertex_count,
+                        };
+                        if let Some(old) = gpu.blases.insert(id, entry) {
+                            retired_blases.push((old.blas, old.vertex_buffer));
+                        }
+                        self.stats[1] += 1;
+                    }
                 }
             }
-            let entry = &gpu.blases[id];
-            scene_instances.push((entry.blas, *transform));
+            let entry = &gpu.blases[&id];
+            scene_instances.push((
+                entry.blas,
+                inst.transform,
+                inst.transmissive,
+                inst.reflection_only,
+            ));
             current_scene.push(InstanceKey {
                 blas_version: entry.version,
-                transform: *transform,
+                transform: inst.transform,
+                transmissive: inst.transmissive,
+                reflection_only: inst.reflection_only,
             });
         }
 
@@ -430,11 +501,20 @@ impl Cache {
             }
             let tlas = gpu.tlas.expect("TLAS created");
             let mut rd_instances: Array<Gd<RdAccelerationStructureInstance>> = Array::new();
-            for &(blas, transform) in &scene_instances {
+            for &(blas, transform, transmissive, reflection_only) in &scene_instances {
                 let mut instance = RdAccelerationStructureInstance::new_gd();
                 instance.set_blas(blas);
                 instance.set_transform(transform);
-                instance.set_mask(255);
+                if transmissive {
+                    instance.set_mask(0x02);
+                    instance.set_flags(AccelerationStructureInstanceFlagBits::FORCE_NO_OPAQUE_BIT);
+                } else if reflection_only {
+                    instance.set_mask(0x04);
+                    instance.set_flags(AccelerationStructureInstanceFlagBits::FORCE_OPAQUE_BIT);
+                } else {
+                    instance.set_mask(0x01);
+                    instance.set_flags(AccelerationStructureInstanceFlagBits::FORCE_OPAQUE_BIT);
+                }
                 // Godot 4.8 requires a nonzero range even for inline queries, which never
                 // read a shader binding table. Encode count 1 and offset 0 (4.8 layout).
                 instance.set_hit_sbt_range(1_i64 << 32);
