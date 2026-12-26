@@ -50,10 +50,15 @@ article>p{margin:10px 0 15px;font-size:16px;color:#d5d5de;max-width:88ch}
 details{border-top:1px solid #36363c;padding:14px 0}
 figure{margin-bottom:10px}
 @media(max-width:760px){header{grid-template-columns:repeat(2,1fr);gap:6px;margin:14px 0 20px}header a{padding:9px;font-size:14px}header small{display:none}.switch a{font-size:13px;padding:6px 10px}article>p{font-size:14px}.bar{row-gap:12px}}
-</style>
+main>p{max-width:82ch;font-size:16px;color:#d5d5de}main>h2{margin-top:1.3em}</style>
 <main>
-<nav><strong>GODOT 4.8 &nbsp; / &nbsp; VULKAN</strong><a href="usage.html">Usage &amp; code</a><a href="https://github.com/scottdavis/godot_hardware_raytracing">View plugin on GitHub ↗</a></nav>
-<h1 style="margin-top:20px">Compare ray-traced lighting</h1>
+<nav aria-label="Documentation"><a href="index.html">Overview</a><a href="usage.html#demo">Demo</a><a href="usage.html#setup">Editor workflows</a><a href="advanced.html">Advanced topics</a><a href="usage.html#runtime">Programming</a><a href="developer.html">Developer reference</a><a href="usage.html#support">Troubleshooting</a><a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub</a></nav>
+<h1 style="margin-top:20px">Godot Hardware Ray Tracing</h1>
+<p>Godot Hardware Ray Tracing adds contact shading, sunlight shadows, reflected images and bounced light to a Godot 4.8 game. Godot draws the scene as usual. A node on your camera then traces rays against the meshes you select and combines the results with the camera image.</p>
+<p>Imagine a boulder over a stream of lava. The lava can glow brightly while the underside of the rock stays grey. <strong>Global illumination (GI)</strong> lets orange light from the lava reach the rock. Where the rock rests on the bank, less light can reach the narrow gap. <strong>Ambient occlusion (AO)</strong> darkens that contact. The long shadow stretching across the bank comes from the rock blocking the sun.</p>
+<p>On a polished floor, a ray travels in the direction you would look in a mirror. It can hit a lamp above the camera frame. The plugin can use the lamp’s material to estimate its reflection even though the camera cannot see the lamp itself.</p>
+<p><a href="usage.html#demo">Run the demo</a> or <a href="usage.html#setup">set up your own scene</a>. To compare the recordings here, choose an effect and drag the divider or use the arrow keys. Choose Video to see the same scene in motion. The numbers show frames per second (FPS) and video memory (VRAM) on the test machine.</p>
+<h2>Lighting comparisons</h2>
 <header role="navigation" aria-label="Lighting effects">
 <a href="#bounce">Global illumination<small>Lava glow</small></a>
 <a href="#contacts">Ambient occlusion<small>Contact shadows</small></a>
@@ -67,7 +72,7 @@ figure{margin-bottom:10px}
 <a href="#bounce">Slider</a><a href="#bounce-film">Video · FPS &amp; VRAM</a>
 </div>
 </div>
-<p>The lava glows in both views. Global illumination (GI) bounces orange light onto the underside of the boulder.</p>
+<p>Look under the boulder, where the sun cannot reach. Drag the divider across its lower edge to see the orange light from the lava. The lava itself glows on both sides.</p>
 <div class="still">
 <figure id="scene" role="slider" tabindex="0" aria-label="Lighting comparison" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
 <img id="before" src="direct.jpg" alt=""><img id="after" src="bounce.jpg" alt="">
@@ -104,7 +109,7 @@ figure{margin-bottom:10px}
 <a href="#contacts">Slider</a><a href="#film">Video · FPS &amp; VRAM</a>
 </div>
 </div>
-<p>Ambient occlusion (AO) darkens creases where light struggles to reach. Look at the base of the center rock. Godot’s screen-space AO (SSAO) is on the left.</p>
+<p>Ambient occlusion (AO) darkens creases where light struggles to reach. Look at the base of the center rock. On the left, Godot’s screen-space ambient occlusion (SSAO) uses the depth visible to the camera. On the right, rays test the surrounding meshes, including parts hidden behind the rock.</p>
 <div class="still">
 <figure id="shadow-slider" role="slider" tabindex="0" aria-label="Godot SSAO on the left and ray-traced ambient occlusion on the right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
 <img src="shadow-ssao.jpg" alt=""><img src="shadow-rt.jpg" alt="">
@@ -170,7 +175,7 @@ figure{margin-bottom:10px}
 <a href="#offscreen">Slider</a><a href="#offscreen-film">Video · FPS &amp; VRAM</a>
 </div>
 </div>
-<p>The ball reflects on both sides. Look below it for cyan and amber strips. The lights stay above the camera frame, so only the right side can reflect them.</p>
+<p>Look below the blue ball for cyan and amber strips. The ball is visible to the camera, so both views can reflect it. The lights stay above the camera frame, so only the right side can reflect them.</p>
 <div class="still">
 <figure id="offscreen-slider" role="slider" tabindex="0" aria-label="Off-screen reflections disabled on the left and enabled on the right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
 <img src="offscreen-off.jpg" alt=""><img src="offscreen-on.jpg" alt="">
@@ -189,7 +194,8 @@ figure{margin-bottom:10px}
 </details>
 
 </article>
-</main>
+<h2>Where to go next</h2>
+<p>If your floor reflects the ball but loses the lights when you tilt the camera, read <a href="advanced.html#reflections">How reflections get their color</a>. For a moving character behind a window, see <a href="advanced.html#glass">Glass and water</a> and <a href="advanced.html#characters">Animated characters</a>. The <a href="usage.html#runtime">programming guide</a> shows how to offer a graphics option and keep the original lighting on unsupported devices.</p></main>
 <script>
 function initSlider(scene) {
   const labels = scene.querySelectorAll('span');
@@ -220,7 +226,7 @@ function showView() {
   const key = location.hash.slice(1);
   const current = topics.find(t => [t.dataset.topic,t.dataset.film].includes(key)) || topics[0];
   const movie = current.dataset.film === key;
-  document.title = current.querySelector('h2').textContent + (movie ? ' video' : ' slider') + ' · Godot hardware ray tracing';
+  document.title = !key ? 'Godot Hardware Ray Tracing' : current.querySelector('h2').textContent + (movie ? ' video' : ' slider') + ' · Godot hardware ray tracing';
   for (const t of topics) {
     t.hidden = t !== current;
     for (const panel of t.querySelectorAll('details')) panel.open = false;

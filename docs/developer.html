@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Developer reference · Godot Hardware Ray Tracing</title>
+<style>
+*{box-sizing:border-box}body{background:#101115;color:#d5d5de;font:16px/1.6 system-ui;margin:0}
+main{width:min(920px,92%);margin:22px auto 80px}a{color:#ffc69e;text-decoration:none}a:hover{text-decoration:underline}
+nav,header{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}header{border-bottom:1px solid #393a41;padding-bottom:14px}
+strong{color:#ffae76;letter-spacing:.1em;margin-right:auto}h1,h2{color:#fff7ed;letter-spacing:-.04em;line-height:1.15}
+h1{font-size:clamp(30px,5vw,48px)}h2{margin-top:36px}p,li{max-width:76ch}
+pre{background:#1b1c23;overflow:auto;padding:20px;font:14px/1.6 monospace;border:1px solid #383943;border-radius:10px}
+code{color:#ade6df;overflow-wrap:anywhere}pre code{overflow-wrap:normal}
+button{float:right;background:#34271f;color:#ffc69e;border:1px solid #ffae76;padding:6px 12px;border-radius:6px;cursor:pointer}
+dt{margin-top:16px;color:#fff7ed;font-weight:650}dd{margin:4px 0 0}summary{cursor:pointer;color:#ffc69e}
+nav{border-bottom:1px solid #393a41;padding-bottom:14px} nav a[aria-current]{color:white} h3{margin-top:2em} li+li{margin-top:.65em} strong{letter-spacing:normal;margin:0} pre{white-space:pre;max-width:100%} pre button{margin-left:1em} :target{scroll-margin:1em}</style>
+<main>
+<nav aria-label="Documentation"><a href="index.html">Overview</a><a href="usage.html#demo">Demo</a><a href="usage.html#setup">Editor workflows</a><a href="advanced.html">Advanced topics</a><a href="usage.html#runtime">Programming</a><a href="developer.html">Developer reference</a><a href="usage.html#support">Troubleshooting</a><a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub</a></nav>
+<h1>Developer reference</h1>
+<p>For a game using a released plugin, follow <a href="usage.html#install">installation</a>. Build from source if you are changing the native code or testing an engine update. The GDScript node collects a snapshot on the main thread. The native library prepares geometry for the render thread, where the compositor runs the lighting shaders.</p>
+<nav aria-label="On this page"><a href="#build-and-run">Build and run</a><a href="#materials">Material and pose capture</a><a href="#depth-diagnostic">Inspect geometry with the depth viewer</a><a href="#verification">Verify a build</a><a href="#license">License</a></nav>
+<h2 id="build-and-run">Build and run</h2>
+<p>From the repository root, use standard-precision Godot 4.8, Vulkan Forward+, a ray-query capable GPU,
+and stable Rust 1.94+ with a working linker. The pinned godot-rust crate
+uses its 4.7 API subset on the 4.8 runtime.</p>
+<p>On Windows x86-64 run <code>./build.ps1</code> from PowerShell, or run these commands
+directly with Cargo on PATH. Close the project before replacing the DLL.</p>
+<pre><code class="language-powershell">cargo build --release --locked
+New-Item -ItemType Directory -Force addons/hardware_raytracing/bin
+Copy-Item target/release/godot_rt.dll addons/hardware_raytracing/bin
+godot --headless --import
+godot --rendering-driver vulkan
+</code></pre>
+<p>Windows was tested using <code>cargo +stable-gnu build --release --locked</code> with the
+stable-x86_64-pc-windows-gnu toolchain. For Linux x86-64 copy
+<code>target/release/libgodot_rt.so</code> into the same bin directory (untested).
+For macOS, use <code>target/release/libgodot_rt.dylib</code>. Copy the built
+<code>addons/hardware_raytracing</code> directory into a project and reopen it.
+Godot registers the extension automatically. There is no editor toggle.</p>
+<p>The <a href="https://github.com/scottdavis/godot_hardware_raytracing/actions/workflows/native.yml">native workflow</a> builds pull requests
+and code changes on main. A maintainer can push a tag such as <code>plugin-0.1.0</code>
+to publish all four ZIPs and SHA256SUMS after every build passes.</p>
+<h2 id="materials">Material and pose capture</h2>
+<p>Keep the effect alive while the camera is active. It copies the existing camera effects, or the WorldEnvironment effects when available, and appends its own. Removing the node restores the previous camera compositor. Restore any light or environment properties your game changed separately.</p>
+<p>The direction toward the sun follows the light?s local +Z axis. For reflected characters, <code>reflection_sun_direction</code>, <code>reflection_sun_color</code>, <code>reflection_sky_ambient</code> and <code>reflection_ground_ambient</code> supply lighting in linear space. Leave color alpha at zero to derive defaults from the sun and ambient settings. Supply up to four point lights in <code>reflection_point_lights</code>, with eight floats per light in this order, starting with world X, Y, Z, range, linear red, green, blue and attenuation.</p>
+<h3>How a pose reaches the reflection</h3>
+<p>The plugin keeps a bounded cache of rest meshes, bone mappings and posed meshes. Changes to the mesh, skin or skeleton bone list invalidate the corresponding entries. For a proxy mesh, check <code>RtGeometry.supports_skinned_proxies()</code> before using <code>rt_skin</code> and <code>rt_skeleton</code> metadata. For modified skeletons the plugin captures the final pose on <code>skeleton_updated</code>, when BoneAttachment3D updates attached equipment. It limits the age of a captured pose and disconnects listeners when a rig is hidden or freed.</p>
+<h3>Texture readbacks</h3>
+<p>For imported CompressedTexture2D assets in GST2 v1 format, the plugin reads mipmaps from the .ctex file on the CPU. Reading an ImageTexture can force the CPU to wait for the renderer. The plugin therefore limits these images to 256 × 256 pixels and allows eight new readbacks per snapshot frame. For larger runtime images, supply <code>rt_reflection_color</code> or <code>rt_surface_material</code> metadata or use an imported texture. When a texture or metallic parameter cache fills, it evicts the least recently used entry.
+Opaque-only scenes use <code>gl_RayFlagsOpaqueEXT</code>. For transmissive meshes the top-level acceleration structure marks the relevant instances with <code>FORCE_NO_OPAQUE_BIT</code>. Reflections combine the fallback surface colors front to back. AO and sunlight use Rec. 709 luminance. Older libraries without <code>has_transmissive</code> and <code>transmission_materials</code> use the opaque path.</p>
+<h2 id="depth-diagnostic">Inspect geometry with the depth viewer</h2>
+<p>Open <code>demo.tscn</code> and press <strong>F6</strong> for the orthographic distance viewer. Mint indicates
+near surfaces, purple indicates far surfaces and navy means a miss. Space
+pauses motion, drag pans, the wheel zooms and R resets. The counters show
+GPU resource builds, which should stay constant during a paused pan.</p>
+<p>Call on the main thread after the nodes have entered the tree.</p>
+<pre><code class="language-gdscript">var rt := RtGeometry.new()
+if rt.is_supported():
+    var depth: PackedFloat32Array = rt.trace_depth(self, Vector3(0, 0, 4), 2.5, 512)
+    if not depth.is_empty():
+        print(depth[256 * 512 + 256])
+</code></pre>
+<p>The origin is the center of a square in world XY. Span is its width in world
+units. Resolution must be a multiple of 8 from 8 through 4096. Rays point
+along world -Z from pixel centers, with a range of 0.001 to 10000. Results
+are row-major from the upper left, with -1 for misses. An empty array means
+a capture failure. An empty scene returns only misses.</p>
+<p>Keep one RtGeometry alive across captures. Each call walks the supplied
+subtree for visible MeshInstance3D nodes and updates their transforms.
+Shared meshes use one local-space triangle snapshot and one bottom-level
+acceleration structure (BLAS). Resource.changed invalidates the snapshot.
+If a custom mesh changes without emitting that signal, call clear_cache().
+Moving a rigid instance updates the top-level structure (TLAS). Panning
+or zooming alone requires neither structure to be rebuilt.</p>
+<p><code>cache_stats()</code> returns cumulative counts in this order, starting with pipeline builds,
+BLAS builds, TLAS builds and output buffer allocations. <code>clear_cache()</code>
+releases resources and resets counters. Dropping the session also releases
+its resources. <code>collect_faces(root)</code> returns visible world-space triangles.</p>
+<p>This diagnostic still waits for GPU readback on the main thread. The demo
+uploads the depth buffer to a texture for visualization. It is intended
+for small scenes. It does not integrate into the Forward+ compositor.
+Triangles are opaque and double-sided. Skinning, shader displacement,
+MultiMesh and Terrain3D are outside the current scope.</p>
+<h2 id="verification">Verify a build</h2>
+<p>Run these commands from the imported project with the Godot 4.8 executable on PATH as <code>godot</code>. Start with the three headless checks. They can validate geometry without showing that a GPU can trace rays. Use the Vulkan probe with <code>--require-rt</code> before the remaining GPU checks so a missing capability fails the test. Check for a PASS result and a zero exit code.</p>
+<pre><code class="language-powershell">godot --headless --script tests/geometry.gd
+godot --headless --script tests/courtyard.gd
+godot --headless --script tests/probe.gd
+godot --rendering-driver vulkan --script tests/probe.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/cache_probe.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/live.gd
+godot --rendering-driver vulkan --script tests/ao.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/sun.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/courtyard.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/gi.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/reflections.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/reflections.gd -- --require-rt --half
+godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --half
+godot --render-thread separate --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --half
+godot --rendering-driver vulkan --script tests/caldera.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/ao.gd -- --require-rt --msaa=4
+godot --rendering-driver vulkan --script tests/gi.gd -- --require-rt --msaa=4 --half
+godot --rendering-driver vulkan --script tests/sun.gd -- --require-rt --msaa=4 --half
+godot --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --msaa=4 --half
+godot --rendering-driver vulkan --script tests/transparency.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/transparency.gd -- --require-rt --msaa=4 --half
+godot --rendering-driver vulkan --script tests/characters_metals.gd -- --require-rt
+godot --rendering-driver vulkan --script tests/characters_metals.gd -- --require-rt --msaa=4 --half
+godot --render-thread separate --rendering-driver vulkan --script tests/characters_metals.gd -- --require-rt --msaa=4 --half
+godot --render-thread separate --rendering-driver vulkan --script tests/offscreen.gd -- --require-rt --msaa=4 --half
+godot --rendering-driver vulkan --script tests/ao_benchmark.gd
+</code></pre>
+<p>To exercise the experimental dedicated render thread, add <code>--render-thread separate</code> before <code>--script</code>. On Windows with Godot 4.8 Mono and Vulkan, even an empty project logged a <code>RenderingDevice.finalize</code> error and two leaked objects on shutdown in this mode. The default thread mode exited cleanly.</p>
+<p>The benchmark reports median whole-frame time over three 180-frame runs
+of the same animation with GI and sunlight shadows disabled. Subtract the
+AO-off median for incremental cost. Use a release DLL and an idle desktop.
+Append <code>--half</code> after <code>--require-rt</code> for half-resolution GI and sun tests.</p>
+<p>The headless checks exercise scene collection, edits and listener cleanup.
+The Vulkan checks verify distances, resource reuse, independent demo controls,
+contact shading, moving shadows and render target resizing. The GI test
+switches emitter color, shortens the ray distance and inserts a blocker
+excluded from the camera. The caldera test measures AO changes between
+two flow positions using an unoccluded reference for each. The sunlight test
+measures frame-to-frame brightness changes along a soft shadow edge using
+one jittered ray per pixel, first with no history and then with history.
+Godot 4.8 on Windows can print <code>OpTypeRayQueryKHR is not supported yet.</code>
+even when both GPU readbacks match. Check the PASS lines and exit status.
+Godot 4.8 requires a nonzero hit shader table range even for inline queries.
+The Rust code supplies the encoded zero-offset range for this version.
+Recheck this workaround when changing engine versions.</p>
+<h2 id="license">License</h2>
+<p>The plugin, demo code and documentation use the <a href="https://github.com/scottdavis/godot_hardware_raytracing/blob/main/LICENSE">MIT License</a>.
+The Forgefire meshes in <code>caldera/</code> are separate game assets and are excluded from this license.</p>
+</main>
+<script>
+for(const code of document.querySelectorAll('pre code')){
+ const button=document.createElement('button');
+ button.textContent='Copy code';
+ button.onclick=async()=>{
+  try{await navigator.clipboard.writeText(code.textContent);button.textContent='Copied'}
+  catch{window.getSelection().selectAllChildren(code);button.textContent='Selected'}
+  setTimeout(()=>button.textContent='Copy code',2000);
+ };
+ code.before(button);
+}
+</script>
+</html>

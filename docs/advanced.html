@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Materials and image quality · Godot Hardware Ray Tracing</title>
+<style>
+*{box-sizing:border-box}body{background:#101115;color:#d5d5de;font:16px/1.6 system-ui;margin:0}
+main{width:min(920px,92%);margin:22px auto 80px}a{color:#ffc69e;text-decoration:none}a:hover{text-decoration:underline}
+nav,header{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}header{border-bottom:1px solid #393a41;padding-bottom:14px}
+strong{color:#ffae76;letter-spacing:.1em;margin-right:auto}h1,h2{color:#fff7ed;letter-spacing:-.04em;line-height:1.15}
+h1{font-size:clamp(30px,5vw,48px)}h2{margin-top:36px}p,li{max-width:76ch}
+pre{background:#1b1c23;overflow:auto;padding:20px;font:14px/1.6 monospace;border:1px solid #383943;border-radius:10px}
+code{color:#ade6df;overflow-wrap:anywhere}pre code{overflow-wrap:normal}
+button{float:right;background:#34271f;color:#ffc69e;border:1px solid #ffae76;padding:6px 12px;border-radius:6px;cursor:pointer}
+dt{margin-top:16px;color:#fff7ed;font-weight:650}dd{margin:4px 0 0}summary{cursor:pointer;color:#ffc69e}
+nav{border-bottom:1px solid #393a41;padding-bottom:14px} nav a[aria-current]{color:white} h3{margin-top:2em} li+li{margin-top:.65em} strong{letter-spacing:normal;margin:0} pre{white-space:pre;max-width:100%} pre button{margin-left:1em} :target{scroll-margin:1em}</style>
+<main>
+<nav aria-label="Documentation"><a href="index.html">Overview</a><a href="usage.html#demo">Demo</a><a href="usage.html#setup">Editor workflows</a><a href="advanced.html">Advanced topics</a><a href="usage.html#runtime">Programming</a><a href="developer.html">Developer reference</a><a href="usage.html#support">Troubleshooting</a><a href="https://github.com/scottdavis/godot_hardware_raytracing">GitHub</a></nav>
+<h1>Materials and image quality</h1>
+<p>A shop window can show three different problems at once. You may see the street reflected in the glass, light coming through it, and a moving customer reflected in polished metal inside. Test each part separately. Start with the <a href="usage.html#setup">editor scene</a> and change one material at a time.</p>
+<nav aria-label="On this page"><a href="#reflections">How reflections get their color</a><a href="#glass">Glass and water</a><a href="#characters">Animated characters and metals</a><a href="#quality">Performance and image quality</a></nav>
+<h2 id="reflections">How reflections get their color</h2>
+<p>A smooth floor can reflect the ball in front of you and the light above your head. When a ray hits a surface visible to the camera, the plugin can use the lit image. For a hidden surface it needs another source of color. Toggle <strong>O</strong> in the courtyard to see the difference.</p>
+<p>In the <a href="usage.html#runtime">World script</a>, try these settings just before adding the camera child.</p>
+<pre><code class="language-gdscript">lighting.reflection_strength = 0.8
+lighting.reflection_distance = 24.0
+lighting.reflection_max_roughness = 0.45
+lighting.offscreen_reflections = true
+</code></pre>
+<p>Each eligible pixel sends one mirror ray, even at half resolution. The default roughness limit is 0.55. Roughness fades the image without blurring it. A rough floor may therefore show very little. Reflections add to environment and probe lighting.</p>
+<p>For a simple shaded material the fallback combines emission with a fraction of its base color in linear space. Set <code>offscreen_ambient</code> to match the room (default 0.18, zero in darkness). Unshaded surfaces use full base color. A representative texture color can preserve the hue of a sign without reproducing the lettering. An arbitrary shader cannot be evaluated from that estimate.</p>
+<p>For a custom glowing sign, set <code>$Geometry/Panel.set_meta("rt_reflection_color", Color(2.0, 0.3, 0.05))</code>. This supplies a linear high dynamic range color. Values above one let the sign stay bright. A mesh with no usable color can still block the ray. Hiding the mesh removes it from the traced scene.</p>
+<h2 id="glass">Glass and water</h2>
+<p>Place a pane between a mirror and a colored box. With transmission enabled, the box should still appear in the mirror, tinted by the pane. For custom water, put the following metadata on the MeshInstance3D that holds the water mesh.</p>
+<pre><code class="language-gdscript">water.set_meta(&quot;rt_transmission_color&quot;, Color(0.2, 0.7, 0.65))
+</code></pre>
+<p>The red channel passes 20% of the light, green 70% and blue 65%. Black makes the mesh opaque. To compare the entire scene with transmission disabled, set <code>lighting.transparent_rays = false</code>.</p>
+<p>Rays travel straight through the pane. You will not see light bending underwater, caustics, dispersion or total internal reflection. GI and reflection rays carry the tint. AO and sunlight use the brightness of the transmitted light, so their shadows remain neutral. A solid object behind the glass still blocks light.</p>
+<h3>Which materials pass light?</h3>
+<p>A shaded BaseMaterial3D needs Mix blending, metallic below 0.5 and no billboard, proximity fade or pixel-alpha fade. Enable refraction, or use Alpha or Alpha Depth Pre-Pass transparency with alpha strictly between 0.01 and 0.99 and roughness at most 0.6. Alpha scissor and hash, unshaded effects and other blend modes do not qualify. Tag custom shaders explicitly. Per-pixel alpha is not sampled.</p>
+<p>The plugin separates transmissive BaseMaterial3D surfaces from opaque ones on mixed meshes. A metadata override covers the whole instance. Separate the glass from its frame if you need different custom overrides. Each ray can cross up to <code>max_transmissive_hits</code> distinct instances (1 to 4, default 4) within 16 candidate steps. Both faces of one pane count once. Successive panes multiply transmission. Opaque scenes take the faster opaque path automatically.</p>
+<h2 id="characters">Animated characters and metals</h2>
+<p>Walk a character past a polished shield. Check that the reflected hand and the sword it holds move together. Keep the skinned MeshInstance3D and attached equipment in the traced branch. The plugin poses character meshes on the CPU. With SkeletonModifier3D it captures the final pose when the skeleton updates, so attached equipment and the mesh can agree. Both relative and normalized blend shapes are supported.</p>
+<p>Ordinary nonmetals start with about 4% reflectance when viewed straight on. For a metal, the plugin can use the surface color and metallic value to tint the reflection. Leave off-screen reflections enabled for the material snapshot. For a complex character, compare a stationary pose first, then check the cost of updating the mesh during animation. See <a href="developer.html#materials">material and pose capture</a> for texture limits and lighting overrides.</p>
+<h2 id="quality">Performance and image quality</h2>
+<p>Measure the same camera movement with one effect changed. Start by lowering the sample count for the expensive effect. More samples reduce grain but cost more time. A noisy still image and a moving object with a trail call for different adjustments.</p>
+<p>The main thread snapshots visible mesh instances. The render thread reuses
+the Rust acceleration structure cache and traces against world-space geometry.
+Full resolution uses a 5×5 bilateral filter. Set <code>half_resolution</code> to
+trace AO, sun and GI at one site per 2×2 block. This mode uses a 3×3
+filter and full-resolution depth and normals for reconstruction.
+The demo enables this by default. Thin features may lose shading. Temporal filtering
+reprojects the previous visibility and indirect color using the camera transform.
+<code>history_weight</code> controls how much history survives. Setting it to zero
+keeps the sampling pattern changing for comparison. Turning <code>temporal</code> off
+freezes the pattern. Four RGBA16F history textures require 32 bytes per pixel
+at trace resolution, plus 8 bytes for the unfiltered result. Half
+resolution reduces this working set by 75%.</p>
+<p>Moving objects have no per-object motion vectors and can leave trails. Keep particles and alpha-cutout foliage outside the traced branch. The collector does not apply camera layer filtering. Shader displacement, MultiMesh and Terrain3D geometry need separate mesh representations.</p>
+<h3>Where indirect light comes from</h3>
+<p>Diffuse GI is opt-in (<code>gi_strength</code> defaults to zero). It sends
+<code>gi_samples</code> cosine-weighted rays per pixel up to <code>gi_distance</code> world
+units. The closest hardware intersection must match the camera depth
+before the shader samples the high dynamic range color there. This gives one
+bounce from visible surfaces, including animated emission. Off-screen
+and camera-occluded hits contribute no light. The receiver uses a fixed 22% diffuse reflectance because the pass lacks
+a material albedo buffer. Glossy highlights can bleed into GI.
+The sampled lighting precedes this compositor's AO and sun shadows.</p>
+<p>With MSAA off the effect runs before transparency. With 2×, 4× or 8× MSAA it runs on the final resolved image, so transparent colors can enter reflections and GI. See <a href="usage.html#support">troubleshooting</a>.</p>
+</main>
+<script>
+for(const code of document.querySelectorAll('pre code')){
+ const button=document.createElement('button');
+ button.textContent='Copy code';
+ button.onclick=async()=>{
+  try{await navigator.clipboard.writeText(code.textContent);button.textContent='Copied'}
+  catch{window.getSelection().selectAllChildren(code);button.textContent='Selected'}
+  setTimeout(()=>button.textContent='Copy code',2000);
+ };
+ code.before(button);
+}
+</script>
+</html>
