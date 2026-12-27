@@ -90,7 +90,7 @@ Use the [editor workflow](https://scottdavis.github.io/godot_hardware_raytracing
 
 ## Contact shadows under rocks and grass
 
-[Drag the divider over the grass in Starfall](https://scottdavis.github.io/godot_hardware_raytracing/#vegetation) to compare contact shadows off and at 50% strength in Aetherion.
+[Drag the divider over the grass in Starfall](https://scottdavis.github.io/godot_hardware_raytracing/#vegetation) to compare contact shadows off and at 50% strength in [Aetherion](https://aetherion-game.com/).
 
 Keep Godot's directional shadows enabled and assign the same light to **Sun**.
 Turn on **Contact Shadows** to trace short rays toward the light. This replaces
