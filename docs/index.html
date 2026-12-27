@@ -15,6 +15,7 @@ h1,h2{font-weight:600;line-height:1.18;letter-spacing:-.045em;margin:0}
 h1{font-size:clamp(29px,4vw,50px)}
 p{color:#bdbec8;font-size:14px}
 video,figure{display:block;width:100%;aspect-ratio:16/9;margin:0 0 14px;border-radius:12px;overflow:hidden;background:#171821}
+article[data-topic="vegetation"] figure{aspect-ratio:43/18}
 figure{position:relative;--cut:50%;cursor:ew-resize;touch-action:pan-y;user-select:none}
 .shadows{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0}
 @media(max-width:680px){.shadows{grid-template-columns:1fr}}
@@ -34,7 +35,7 @@ i:before{content:"↔";position:absolute;top:50%;transform:translate(-48%,-50%);
 [hidden]{display:none!important}
 nav a{letter-spacing:0}
 nav{padding:0 0 14px}
-header{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:18px 0 24px}
+header{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:18px 0 24px}
 header a,.switch a{display:block;text-decoration:none;background:#1c1d23;border:1px solid #393a41;color:#d2d2db;border-radius:9px}
 header a{padding:12px 14px;font-weight:600}
 header small{display:block;font-weight:400;color:#b0b1bc;margin-top:2px}
@@ -57,11 +58,12 @@ main>p{max-width:82ch;font-size:16px;color:#d5d5de}main>h2{margin-top:1.3em}</st
 <p>Godot Hardware Ray Tracing adds contact shading, sunlight shadows, reflected images and bounced light to a Godot 4.8 game. Godot draws the scene as usual. A node on your camera then traces rays against the meshes you select and combines the results with the camera image.</p>
 <p>Imagine a boulder over a stream of lava. The lava can glow brightly while the underside of the rock stays grey. <strong>Global illumination (GI)</strong> lets orange light from the lava reach the rock. Where the rock rests on the bank, less light can reach the narrow gap. <strong>Ambient occlusion (AO)</strong> darkens that contact. The long shadow stretching across the bank comes from the rock blocking the sun.</p>
 <p>On a polished floor, a ray travels in the direction you would look in a mirror. It can hit a lamp above the camera frame. The plugin can use the lamp’s material to estimate its reflection even though the camera cannot see the lamp itself.</p>
-<p><a href="usage.html#demo">Run the demo</a> or <a href="usage.html#setup">set up your own scene</a>. To compare the recordings here, choose an effect and drag the divider or use the arrow keys. Choose Video to see the same scene in motion. The numbers show frames per second (FPS) and video memory (VRAM) on the test machine.</p>
+<p><a href="usage.html#demo">Run the demo</a> or <a href="usage.html#setup">set up your own scene</a>. To compare the recordings here, choose an effect and drag the divider or use the arrow keys. Where available, choose Video to see the same scene in motion. The numbers show frames per second (FPS) and video memory (VRAM) on the test machine.</p>
 <h2>Lighting comparisons</h2>
 <header role="navigation" aria-label="Lighting effects">
 <a href="#bounce">Global illumination<small>Lava glow</small></a>
-<a href="#contacts">Ambient occlusion<small>Contact shadows</small></a>
+<a href="#contacts">Ambient occlusion<small>Rock crevices</small></a>
+<a href="#vegetation">Contact shadows<small>Grass and wildflowers</small></a>
 <a href="#reflections">Reflections<small>Polished floor</small></a>
 <a href="#offscreen">Off-screen reflections<small>Overhead lights</small></a>
 </header>
@@ -104,7 +106,7 @@ main>p{max-width:82ch;font-size:16px;color:#d5d5de}main>h2{margin-top:1.3em}</st
 </article>
 <article data-topic="contacts" data-film="film">
 <div class="bar">
-<h2>Contact shadows</h2>
+<h2>Ambient occlusion</h2>
 <div class="switch" role="group" aria-label="Ambient occlusion views">
 <a href="#contacts">Slider</a><a href="#film">Video · FPS &amp; VRAM</a>
 </div>
@@ -133,7 +135,7 @@ main>p{max-width:82ch;font-size:16px;color:#d5d5de}main>h2{margin-top:1.3em}</st
 <span>Godot SSAO</span><span>Ray-traced AO</span><i></i>
 </figure>
 </details>
-<details><summary>Separate contact shadows from sunlight (4× MSAA)</summary><p>Ambient occlusion adds a soft dark band where the rock meets the ground. In the last image, blocking the sun casts the longer shadow to the right. Select a still to see it at full size.</p>
+<details><summary>Separate ambient occlusion from sunlight (4× MSAA)</summary><p>Ambient occlusion adds a soft dark band where the rock meets the ground. In the last image, blocking the sun casts the longer shadow to the right. Select a still to see it at full size.</p>
 <section class="shadows" aria-label="Shadow comparison at the same instant">
 <a href="shadow-off.jpg"><img src="shadow-off.jpg" alt="The rock sits on a uniformly lit surface." width="960" height="540" loading="lazy"><span>AO off</span></a>
 <a href="shadow-ssao.jpg"><img src="shadow-ssao.jpg" alt="A faint shadow appears at the base." width="960" height="540" loading="lazy"><span>Godot SSAO</span></a>
@@ -142,6 +144,19 @@ main>p{max-width:82ch;font-size:16px;color:#d5d5de}main>h2{margin-top:1.3em}</st
 </section>
 <video controls loop muted playsinline preload="none" poster="contacts.jpg" src="contacts.mp4"></video></details>
 </article>
+<article data-topic="vegetation">
+<h2>Contact shadows under grass</h2>
+<p>Look at the bare earth between the clumps of grass on the left. As you drag the divider, small shadows appear where the blades meet the soil. The long shadow beside the stone path remains in both views.</p>
+<div class="still">
+<figure role="slider" tabindex="0" aria-label="Starfall grass with contact shadows off on the left and at 50% strength on the right" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+<img src="grass-off.jpg" loading="lazy" alt=""><img src="grass-on.jpg" loading="lazy" alt="">
+<span>Contacts off</span><span>Contacts at 50%</span><i></i>
+</figure>
+<div class="foot">Drag the divider or use the arrow keys. <a href="grass-off.jpg">Open original</a> <a href="grass-on.jpg">Open with shadows</a></div>
+</div>
+<p>In this capture from Starfall in Aetherion, Godot draws the long shadows. Short hardware rays check for solid surfaces up to 0.8 m toward the sun. For grass, the plugin also checks the depth the camera sees, so gaps between blades can let light through. This extra check fades near the screen edges and cannot see grass outside the frame.</p>
+<p><a href="usage.html#contacts">Set up contact shadows and vegetation in your scene</a>. The plugin starts at 35% strength when you enable contact shadows. Aetherion uses 50%. Wind can move the grass slightly between captures.</p>
+</article>
 <article data-topic="reflections" data-film="reflection-film">
 <div class="bar">
 <h2>Polished floor</h2>
@@ -149,7 +164,7 @@ main>p{max-width:82ch;font-size:16px;color:#d5d5de}main>h2{margin-top:1.3em}</st
 <a href="#reflections">Slider</a><a href="#reflection-film">Video · FPS &amp; VRAM</a>
 </div>
 </div>
-<p>Follow the gold band on the rolling ball. Its reflection appears on the right, while the contact shadow stays visible on both sides.</p>
+<p>Follow the gold band on the rolling ball. Its reflection appears on the right, while ambient occlusion stays visible on both sides.</p>
 <div class="still">
 <figure id="reflection-slider" role="slider" tabindex="0" aria-label="Left side without reflections, right side with ray-traced reflections" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
 <img src="reflections-off.jpg" alt=""><img src="reflections-on.jpg" alt="">
@@ -231,7 +246,8 @@ function showView() {
     t.hidden = t !== current;
     for (const panel of t.querySelectorAll('details')) panel.open = false;
     t.querySelector('.still').hidden = movie;
-    t.querySelector('.movie').hidden = !movie;
+    const film = t.querySelector('.movie');
+    if (film) film.hidden = !movie;
     for (const video of t.querySelectorAll('video')) video.pause();
   }
   for (const link of document.querySelectorAll('header a,.switch a')) {

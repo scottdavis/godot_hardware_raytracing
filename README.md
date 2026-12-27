@@ -90,6 +90,8 @@ Use the [editor workflow](https://scottdavis.github.io/godot_hardware_raytracing
 
 ## Contact shadows under rocks and grass
 
+[Drag the divider over the grass in Starfall](https://scottdavis.github.io/godot_hardware_raytracing/#vegetation) to compare contact shadows off and at 50% strength in Aetherion.
+
 Keep Godot's directional shadows enabled and assign the same light to **Sun**.
 Turn on **Contact Shadows** to trace short rays toward the light. This replaces
 the plugin's long sun rays while Godot continues to draw the larger shadows.
@@ -97,7 +99,7 @@ Start with **Contact Distance** at 0.8 m and **Contact Strength** at 0.35.
 
 **Vegetation Contacts** uses camera depth to include visible grass and leaf
 cutouts, including GPU particles and MultiMesh instances. It fades out between
-16 and 24 m of camera depth. [Set up vegetation and check the result](docs/usage.html#contacts).
+16 and 24 m of camera depth. [Set up vegetation and check the result](https://scottdavis.github.io/godot_hardware_raytracing/usage.html#contacts).
 
 ## Ray-traced reflections
 
