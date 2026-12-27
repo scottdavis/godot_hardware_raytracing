@@ -36,6 +36,7 @@ var _reflection_failed := false
 var _reflection_shaders: Array[RID] = []
 var _reflection_pipelines: Array[RID] = []
 var _gi := Vector4.ZERO
+var _contact := Vector4.ZERO
 var _sun := Vector4.ZERO
 var _settings := Vector4.ZERO
 var _light_buffer := RID()
@@ -66,7 +67,7 @@ func _init() -> void:
 	access_resolved_color = true
 	access_resolved_depth = true
 
-func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, gi: Vector4, reflections: Vector4, weight: float, stamp: int, transparency: Vector4 = Vector4(1.0, 4.0, 0.0, 0.0), refl_lighting: PackedFloat32Array = PackedFloat32Array()) -> void:
+func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vector4, gi: Vector4, reflections: Vector4, weight: float, stamp: int, transparency: Vector4 = Vector4(1.0, 4.0, 0.0, 0.0), refl_lighting: PackedFloat32Array = PackedFloat32Array(), contact: Vector4 = Vector4.ZERO) -> void:
 	_stamp = stamp
 	if (_params.y > 0) != (params.y > 0) or (_sun.w > 0) != (light.w > 0) or (_weight > 0) != (weight > 0):
 		_valid = false
@@ -74,6 +75,9 @@ func receive(frame: RefCounted, params: Vector4, light: Vector4, settings: Vecto
 		_valid = false
 	if (_transparency.x > 0) != (transparency.x > 0) or _transparency.y != transparency.y:
 		_valid = false
+	if _contact != contact or (contact.x > 0 and (_settings != settings or _sun.w != light.w)):
+		_valid = false
+	_contact = contact
 	_gi = gi
 	_reflections = reflections
 	_transparency = transparency
@@ -172,7 +176,7 @@ func _prepare(rd: RenderingDevice) -> bool:
 	if not _resolve_pipeline.is_valid():
 		return false
 	_sampler = rd.sampler_create(RDSamplerState.new())
-	_light_buffer = rd.uniform_buffer_create(336)
+	_light_buffer = rd.uniform_buffer_create(352)
 	return _pipeline.is_valid() and _sampler.is_valid() and _light_buffer.is_valid()
 
 func _uniform(binding: int, kind: RenderingDevice.UniformType, rid: RID) -> RDUniform:
@@ -479,7 +483,9 @@ func _render_callback(_stage: int, data: RenderData) -> void:
 		var zeros := PackedFloat32Array()
 		zeros.resize(48)
 		lighting.append_array(zeros)
-	if rd.buffer_update(_light_buffer, 0, 336, lighting.to_byte_array()) != OK:
+	# Keep the shared reflection layout intact and append the AO-only controls.
+	lighting.append_array(PackedFloat32Array([_contact.x, _contact.y, _contact.z, _contact.w]))
+	if rd.buffer_update(_light_buffer, 0, 352, lighting.to_byte_array()) != OK:
 		return
 	var uniforms: Array[RDUniform] = [
 		_uniform(0, RenderingDevice.UNIFORM_TYPE_ACCELERATION_STRUCTURE, tlas),

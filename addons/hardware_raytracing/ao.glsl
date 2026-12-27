@@ -15,6 +15,8 @@ layout(set = 0, binding = 4, std140) uniform SunParams {
 	mat4 projection;
 	vec4 reflections;  // reflection settings (shared UBO layout)
 	vec4 transparency; // x = active transmissive instance count (0 = opaque fast path), y = max hits (1..4), zw = reserved
+	vec4 reflection_lighting[12]; // shared buffer, see ao_effect.gd
+	vec4 contact; // x = short rays, y = include visible vegetation depth
 } sun_ubo;
 layout(rgba16f, set = 0, binding = 5) uniform readonly restrict image2D opaque_color;
 layout(set = 0, binding = 6, std430) readonly buffer InstanceTransmission {
@@ -176,6 +178,33 @@ vec3 radiance_at(vec3 hit, vec3 direction, ivec2 size) {
 	return clamp(imageLoad(opaque_color, p).rgb, vec3(0), vec3(12));
 }
 
+// Alpha-clipped grass and GPU instances leave their actual silhouettes in depth.
+// Walk toward the sun in view space. Limit thickness so foreground trunks do
+// not project shadows through empty space onto unrelated distant surfaces.
+float depth_contact(vec3 start, vec3 dir, float reach, ivec2 size, float jitter) {
+	const int steps = 16;
+	float thickness = clamp(reach * 0.08, 0.025, 0.12);
+	float epsilon = max(0.003, abs(start.z) * 0.0004);
+	for (int i = 0; i < steps; ++i) {
+		float u = (float(i) + 0.5 + 0.5 * jitter) / float(steps);
+		vec3 pos = start + dir * (reach * u);
+		vec4 clip = sun_ubo.projection * vec4(pos, 1.0);
+		if (clip.w <= 0.0 || clip.z < 0.0 || clip.z > clip.w) break;
+		vec2 ndc = clip.xy / clip.w;
+		if (sun_ubo.projection[1][1] > 0.0) ndc.y = -ndc.y;
+		vec2 uv = ndc * 0.5 + 0.5;
+		float edge = 1.0 - max(abs(ndc.x), abs(ndc.y));
+		if (edge <= 0.0) break;
+		float depth = texelFetch(depth_tex, ivec2(uv * vec2(size)), 0).r;
+		if (depth <= 0.0) continue;
+		vec4 hit = pc.inverse_projection * vec4(0, 0, depth, 1);
+		float gap = hit.z / hit.w - pos.z;
+		if (gap > epsilon && gap < thickness)
+			return smoothstep(0.0, 0.04, edge) * (1.0 - smoothstep(0.65, 1.0, u));
+	}
+	return 0.0;
+}
+
 void main() {
 	ivec2 size = textureSize(depth_tex, 0);
 	ivec2 site = ivec2(gl_GlobalInvocationID.xy);
@@ -269,7 +298,9 @@ void main() {
 		float ndotl = dot(world_normal, sun_dir);
 		if (ndotl > 1e-4) {
 			float grazing = smoothstep(0.0, max(0.2, sun_tan_radius), ndotl);
-			float sun_base_bias = max(bias, 0.004) + length(view_pos) * 0.0005;
+			bool contact = sun_ubo.contact.x > 0.5;
+			float sun_base_bias = contact ? min(bias, 0.004) + abs(view_pos.z) * 0.00015
+				: max(bias, 0.004) + length(view_pos) * 0.0005;
 			float sun_normal_bias = sun_base_bias * (1.0 + (1.0 - clamp(ndotl, 0.0, 1.0)));
 			float sun_t_min = max(sun_normal_bias * 0.1, 1e-4);
 
@@ -302,10 +333,19 @@ void main() {
 						}
 					}
 
-					float vis = trace_visibility_ray(sun_origin, sun_t_min, ray_dir, sun_max_dist, has_transmissive, max_trans_hits);
+					// Taper the last quarter of the contact range across samples.
+					float reach = contact ? sun_max_dist * (0.75 + 0.25 * fract(sun_jitter.y + float(i) * 0.618034)) : sun_max_dist;
+					float vis = trace_visibility_ray(sun_origin, sun_t_min, ray_dir, max(reach, sun_t_min), has_transmissive, max_trans_hits);
 					sun_occluded += 1.0 - vis;
 				}
 
+				// Combine by maximum to avoid counting the same blocker twice.
+				if (contact && sun_ubo.contact.y > 0.5 && sun_occluded < float(effective_sun_samples) && abs(view_pos.z) < 24.0) {
+					float cover = depth_contact(view_pos + view_normal * sun_normal_bias,
+						transpose(cam_basis) * sun_dir, sun_max_dist, size, sun_jitter.x);
+					cover *= 1.0 - smoothstep(16.0, 24.0, abs(view_pos.z));
+					sun_occluded = max(sun_occluded, cover * float(effective_sun_samples));
+				}
 				sun_vis = clamp(1.0 - (sun_occluded * inv_sun_samples) * sun_strength * grazing, 0.0, 1.0);
 			}
 		}

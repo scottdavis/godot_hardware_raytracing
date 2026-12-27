@@ -88,6 +88,17 @@ weights samples by depth and surface orientation independently of AO.
 
 Use the [editor workflow](https://scottdavis.github.io/godot_hardware_raytracing/usage.html#effects) to adjust the reach of contact shading and softness of the sun shadow. The [runtime example](https://scottdavis.github.io/godot_hardware_raytracing/usage.html#runtime) shows how to check support, switch reflections and restore the camera.
 
+## Contact shadows under rocks and grass
+
+Keep Godot's directional shadows enabled and assign the same light to **Sun**.
+Turn on **Contact Shadows** to trace short rays toward the light. This replaces
+the plugin's long sun rays while Godot continues to draw the larger shadows.
+Start with **Contact Distance** at 0.8 m and **Contact Strength** at 0.35.
+
+**Vegetation Contacts** uses camera depth to include visible grass and leaf
+cutouts, including GPU particles and MultiMesh instances. It fades out between
+16 and 24 m of camera depth. [Set up vegetation and check the result](docs/usage.html#contacts).
+
 ## Ray-traced reflections
 
 A mirror ray can hit something outside the camera view. Learn [how the plugin estimates its color](https://scottdavis.github.io/godot_hardware_raytracing/advanced.html#reflections) and why roughness changes brightness.

@@ -12,14 +12,24 @@ extends Node
 @export_range(1, 32) var samples := 8
 
 @export_group("Sunlight")
-## Use one shadow source per light. Disable raster shadows on this light
-## when the effect is supported, and keep them for non-RT devices.
+## Keep raster shadows for contact mode and non-RT devices.
+## Disable them when replacing long shadows with the full sun pass.
 @export var sun: DirectionalLight3D
 @export_range(0.0, 1.0) var sun_strength := 0.62
 ## Angular radius in degrees. Zero produces a hard shadow.
 @export_range(0.0, 10.0) var sun_angle := 1.5
 @export_range(0.1, 1000.0) var sun_distance := 100.0
 @export_range(1, 8) var sun_samples := 2
+@export_group("Contact Shadows")
+## Use short rays in place of the full sun pass. Keep the light's raster shadows.
+@export var contact_shadows := false
+@export_range(0.05, 3.0, 0.05) var contact_distance := 0.8
+@export_range(0.0, 1.0) var contact_strength := 0.35
+@export_range(0.0, 5.0) var contact_angle := 1.0
+@export_range(1, 8) var contact_samples := 2
+## Supplement geometry rays with visible depth from cutout leaves, particles and MultiMesh.
+@export var vegetation_contacts := true
+
 @export_group("Diffuse GI")
 ## Single-bounce rays sample opaque scene color at visible hit points.
 @export_range(0.0, 4.0) var gi_strength := 0.0
@@ -134,7 +144,7 @@ func _process(_delta: float) -> void:
 	var light := Vector4.ZERO
 	if is_instance_valid(sun) and sun.is_inside_tree() and sun.is_visible_in_tree() and sun.light_energy > 0:
 		var direction := sun.global_basis.z.normalized()
-		light = Vector4(direction.x, direction.y, direction.z, clampf(sun_strength, 0, 1))
+		light = Vector4(direction.x, direction.y, direction.z, clampf(contact_strength if contact_shadows else sun_strength, 0, 1))
 	var running := active and (strength > 0.0 or light.w > 0.0 or gi_strength > 0.0 or reflection_strength > 0.0) and is_instance_valid(scene_root) and scene_root.is_inside_tree()
 	if not running and _effect.enabled:
 		_geometry.call(&"clear_cache")
@@ -152,13 +162,17 @@ func _process(_delta: float) -> void:
 			frame = _geometry.call(&"snapshot", scene_root)
 		var params := Vector4(maxf(radius, 0.05), clampf(strength, 0, 1), maxf(0.001, bias), clampi(samples, 1, 32))
 		var settings := Vector4(tan(deg_to_rad(clampf(sun_angle, 0, 10))), maxf(0.1, sun_distance), clampi(sun_samples, 1, 8), 0)
+		var contact := Vector4.ZERO
+		if contact_shadows:
+			settings = Vector4(tan(deg_to_rad(clampf(contact_angle, 0, 5))), clampf(contact_distance, 0.05, 3.0), clampi(contact_samples, 1, 8), 0)
+			contact = Vector4(1.0, 1.0 if vegetation_contacts else 0.0, 0.0, 0.0)
 		var weight := clampf(history_weight, 0, 0.95) if temporal else -1.0
 		var gi := Vector4(clampf(gi_strength, 0, 4), maxf(gi_distance, 0.1), clampi(gi_samples, 1, 16), 2 if half_resolution else 1)
 		var reflections := Vector4(clampf(reflection_strength, 0, 1), maxf(0.1, reflection_distance),
 			clampf(reflection_max_roughness, 0.01, 1.0), 0)
 		var transparency := Vector4(1.0 if transparent_rays else 0.0, clampi(max_transmissive_hits, 1, 4), 0.0, 0.0)
 		var refl_lighting := _pack_reflection_lighting()
-		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params, light, settings, gi, reflections, weight, Engine.get_process_frames(), transparency, refl_lighting))
+		RenderingServer.call_on_render_thread(_effect.receive.bind(frame, params, light, settings, gi, reflections, weight, Engine.get_process_frames(), transparency, refl_lighting, contact))
 
 func _pack_reflection_lighting() -> PackedFloat32Array:
 	var out := PackedFloat32Array()
